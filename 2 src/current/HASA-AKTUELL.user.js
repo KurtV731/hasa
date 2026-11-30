@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.3.0-alpha.12
+// @version      1.3.0-alpha.13
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.3-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.3-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.3.0 Alpha 12';
+    const HASA_VERSION = '1.3.0 Alpha 13';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -520,7 +520,7 @@
             && sender==='Forschungszentrum' && Boolean(position);
         return { subject: subject, position: position,
             positionName: name || null, reportedTimeText: zeitText,
-            systemEvent: link.classList.contains('MessageReportEvent') || researchNotice || (sender==='Energiebehörde' && Boolean(position) && ['Atommüll wird gelagert','Atommüll in der Sonne entsorgt'].includes(subject)) };
+            systemEvent: link.classList.contains('MessageReportEvent') || researchNotice || (sender==='Energiebehörde' && Boolean(position) && ['Atommüll wird gelagert','Atommüll in der Sonne entsorgt','Atommüll versteckt','Entsorgungsrakete abgestürzt'].includes(subject)) };
     }
 
     let HAA_DURCHBRUCH_ABRUF=false;
@@ -1161,7 +1161,7 @@
     function hasaOffeneAbfallMeldungen(now) {
         const owner=ereignisScannerBenutzer();if(!owner)return [];
         now=Number.isFinite(now)?now:Date.now();
-        const events=(laden(STORAGE_EREIGNIS_REGISTER,[])||[]).filter(e=>String(e.ownerId)===String(owner)&&e.round===HASA_RUNDE&&e.systemEvent&&e.messageId&&['Atommüll wird gelagert','Atommüll in der Sonne entsorgt'].includes(e.subject));
+        const events=(laden(STORAGE_EREIGNIS_REGISTER,[])||[]).filter(e=>String(e.ownerId)===String(owner)&&e.round===HASA_RUNDE&&e.systemEvent&&e.messageId&&['Atommüll wird gelagert','Atommüll in der Sonne entsorgt','Atommüll versteckt'].includes(e.subject));
         const unique=new Map();for(const e of events)unique.set(String(e.messageId),e);
         const ordered=[...unique.values()].map(e=>({e,at:hasaMotivationStartzeit(e.reportedTimeText)})).filter(x=>x.at===null||x.at<=now).sort((a,b)=>(a.at??Infinity)-(b.at??Infinity)||String(a.e.messageId).localeCompare(String(b.e.messageId),undefined,{numeric:true}));
         const pending=[];
@@ -1170,6 +1170,14 @@
             if(e.subject==='Atommüll wird gelagert'){pending.push({event:e,at,ambiguous:false,closed:false});continue;}
             if(at===null||!position(e))continue;
             const candidates=pending.filter(x=>!x.closed&&x.at!==null&&x.at<at&&position(x.event)===position(e));
+            if(e.subject==='Atommüll versteckt'){
+                // Verstecken erledigt die bis dahin offenen Ladungen der Kolonie.
+                for(const candidate of candidates){
+                    candidate.closed=true;
+                    candidate.confirmation=e.messageId;
+                }
+                continue;
+            }
             if(candidates.length===1){candidates[0].closed=true;candidates[0].confirmation=e.messageId;}
             else if(candidates.length>1){
                 // One distinct confirmation settles one load, even if the original ID is unknown.
@@ -1183,7 +1191,7 @@
         const rows=hasaOffeneAbfallMeldungen().filter(x=>!x.closed);if(!rows.length)return '';
         let html='<strong>⚠ Atommüll: '+rows.length+' Meldung'+(rows.length===1?'':'en')+' noch zu bearbeiten</strong><ul style="margin:4px 0;padding-left:20px">';
         for(const x of rows){const e=x.event,p=e.position;html+='<li>'+esc(e.planetName||'Planet unbekannt')+(p?' ('+esc([p.galaxy,p.system,p.orbit].join(':'))+')':'')+(x.ambiguous?' · eine Ladung offen; Ursprungs-ID noch nicht eindeutig':' · '+esc(e.reportedTimeText||'Zeit unbekannt')+' · Meldung '+esc(e.messageId))+'</li>';}
-        return html+'</ul><div>Entscheidung in der ursprünglichen Spielnachricht treffen. Einzel-Löschung ist gesperrt. Bauplatz: vorläufig 200 ts je Ladung bei Fissionsreaktor Stufe 2; andere Stufen und Forschungseinflüsse noch ungeprüft.</div><a href="https://horiversum.org/game/main/main.php?cmd=message" style="color:#9dcbff">Nachrichten im Spiel öffnen</a>';
+        return html+'</ul><div>Entscheidung in der ursprünglichen Spielnachricht treffen. Einzel-Löschung ist gesperrt. Bauplatz je Ladung: vorläufig 200 ts bei Fission 2 und 500 ts bei Fission 3.</div><a href="https://horiversum.org/game/main/main.php?cmd=message" style="color:#9dcbff">Nachrichten im Spiel öffnen</a>';
     }
     function aktualisiereHasaAbfallWarnung() {
         const node=document.getElementById('haa-abfall-warnung');if(!node)return;

@@ -516,3 +516,20 @@ Jede unterschiedliche Entsorgungsbestätigung erledigt genau eine zeitlich davor
 Noch vorhandene Originalmeldungen „Atommüll wird gelagert“ bleiben auch nach dem Lesen vor Einzellöschung geschützt. Lesen ist keine Entsorgung. HASA trifft keine Entsorgungsentscheidung und gibt keine Ressourcen aus.
 
 Arbeitshypothese aus zwei Messungen: Beim Fissionsreaktor Stufe 2 bindet eine Ladung 200 ts Bauplatz. Andere Reaktorstufen und mögliche Forschungseinflüsse sind noch ungeprüft. Diese Angabe ist keine automatisch erfasste Messkurve.
+
+### Ergänzung vom 30.11.2026 – Alpha 13: Atommüll und Meta-Kostenbeobachtung
+
+**Entsorgungsrakete abgestürzt** meldet einen fehlgeschlagenen Flug. **Atommüll versteckt** schließt ältere offene Ladungen derselben Kolonie. Das folgt der Beobachtung auf Ikan am 28.11.2026. Ob Horizon dieselbe Meldung bei einer Teilmenge ausgibt, ist offen. Eine Sonnenentsorgung rechnet weiterhin je Bestätigung eine Ladung ab.
+
+Vorläufige Bauplatzwerte je Ladung: Fission 2 **200 ts** (zwei Messungen), Fission 3 **500 ts** (eine Messung).
+
+Beobachtung vom 30.11.2026, provisorisches Gezeitenkraftwerk, angezeigte Ausbaustufe 6:
+
+| Kosten | Ikan (STPL) | Meta | Meta in % von STPL |
+|---|---:|---:|---:|
+| Eisenerz | 54.213 | 34.778 | 64,15 % |
+| Mineral | 15.947 | 10.230 | 64,15 % |
+| Treibstoff | 821 | 526 | 64,07 % |
+| Bauplatz | 2 | 2 | 100 % |
+
+Forschungskosten separat als `100 × Meta-Kosten / STPL-Kosten` je Ressource festhalten. Dafür fehlen Vergleichswerte derselben Forschung auf derselben Stufe.
