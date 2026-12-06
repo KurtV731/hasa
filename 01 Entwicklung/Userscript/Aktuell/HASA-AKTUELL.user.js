@@ -5435,6 +5435,27 @@ return box;
         else { window.alert('Bitte Pop-ups für Horizon erlauben und anschließend noch einmal auf TechTree klicken.'); }
     }
 
+    function aktualisiereForschungsmodul() {
+        const modul = document.querySelector('#haa-box details[data-haa-bereich="techtree"]');
+        if (!modul) return;
+        const inhalt = modul.querySelector('.haa-bereich-inhalt');
+        if (!inhalt) return;
+
+        if (!modul.open) {
+            if (inhalt.firstChild) inhalt.replaceChildren();
+            return;
+        }
+        if (inhalt.firstChild) return;
+
+        inhalt.innerHTML = baueTechTreeTestHtml();
+        verbindeTechTreeTestButtons();
+        aktivierePlanlistenKlappung();
+        aktivierePlanStatusSticky();
+        aktualisiereAccordionLayout();
+        const scroll = Number((laden(STORAGE_UI_SCROLL, {}) || {}).techtree);
+        if (Number.isFinite(scroll) && scroll > 0) inhalt.scrollTop = scroll;
+    }
+
     function verbindeHasaUiButtons(neuAufbauen) {
         const techTreeButton = document.getElementById('haa-techtree-extern');
         if (techTreeButton) techTreeButton.onclick = oeffneExternenTechTree;
@@ -5463,6 +5484,7 @@ return box;
                         HAA_UI_AKTIVER_BEREICH = '';
                         speichern(STORAGE_UI_AKTIVER_BEREICH, '');
                     }
+                    aktualisiereForschungsmodul();
                     aktualisiereAccordionLayout();
                     setTimeout(aktualisiereInnenhoehe, 0);
                     return;
@@ -5473,11 +5495,13 @@ return box;
                 Array.from(document.querySelectorAll('#haa-box details.haa-accordion')).forEach(function (anderes) {
                     if (anderes !== details) anderes.open = false;
                 });
+                aktualisiereForschungsmodul();
                 aktualisiereAccordionLayout();
                 setTimeout(aktualisiereInnenhoehe, 0);
             });
         });
 
+        aktualisiereForschungsmodul();
         aktualisiereAccordionLayout();
 
         const scrollStaende = laden(STORAGE_UI_SCROLL, {});
@@ -5492,7 +5516,7 @@ return box;
                 inhalt.scrollTop = gespeichert;
             }
             inhalt.addEventListener('scroll', function () {
-                if (!inhalt.isConnected) return;
+                if (!inhalt.isConnected || !inhalt.closest('details')?.open) return;
                 const aktuell = laden(STORAGE_UI_SCROLL, {});
                 const neu = aktuell && typeof aktuell === 'object' && !Array.isArray(aktuell) ? aktuell : {};
                 neu[bereich] = Math.round(inhalt.scrollTop);
@@ -5584,7 +5608,7 @@ return box;
             alarmHtml += '<div style="font-weight:bold;color:#FFD27C;margin:12px 0 5px;padding-top:8px;border-top:1px solid #555;">🔬 Forschungsalarm</div>';
             alarmHtml += baueForschungsalarmHtml(forschung);
             html += baueAccordionBereichHtml('alarme', '⏰ Alarme', alarmHtml);
-            html += baueAccordionBereichHtml('techtree', '🧭 Forschungsplanung', baueTechTreeTestHtml());
+            html += baueAccordionBereichHtml('techtree', '🧭 Forschungsplanung', '');
             html += baueAccordionBereichHtml('galascanner', '🌌 Galaxiescanner', baueGalascannerImportHtml());
             // Das lokale Meldungsarchiv bleibt erhalten; die normale Spielansicht nutzt Serverlisten und Häkchen.
         }
@@ -5610,9 +5634,6 @@ return box;
         verbindeHasaUiButtons(baueBox);
         verbindeBaualarmButtons(ziel, baueBox);
         verbindeForschungsalarmButtons(forschung, baueBox);
-        verbindeTechTreeTestButtons();
-        aktivierePlanlistenKlappung();
-        aktivierePlanStatusSticky();
         verbindeGalascannerButtons();
         aktualisiereBauMarkierungen();
     }
