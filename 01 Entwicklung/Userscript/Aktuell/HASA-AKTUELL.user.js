@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.3.0-alpha.14
+// @version      1.3.0-alpha.15
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.3-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.3-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.3.0 Alpha 14';
+    const HASA_VERSION = '1.3.0 Alpha 15';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -2271,6 +2271,13 @@
     }
 
     function verbindeGalascannerButtons() {
+        const listen = document.getElementById('haa-listen');
+        const listenTaste = document.getElementById('haa-listen-oeffnen');
+        if (listen && listenTaste) listenTaste.onclick = function () {
+            const offen = listen.hidden;
+            listen.hidden = !offen;
+            listenTaste.setAttribute('aria-expanded', String(offen));
+        };
         [['haa-events-scans','hub'],['haa-ressourcen','production'],['haa-kampfbericht','combat']].forEach(function(eintrag){
             const button=document.getElementById(eintrag[0]);
             if(button)button.onclick=function(){window.open(HASA_EVENT_LIST+'?view='+eintrag[1]+'&round='+HASA_RUNDE,'_blank','noopener');};
@@ -2378,20 +2385,20 @@
             + (HASA_RUNDE_SERVERUEBERTRAGUNG_AKTIV && !galascannerApiSchluessel(false)
                 ? '<button id="haa-galascan-schluessel" type="button" style="flex:0 0 auto;font-size:11px;cursor:pointer;">API-Schlüssel</button>'
                 : '')
+            + '<button id="haa-listen-oeffnen" type="button" aria-expanded="false" aria-controls="haa-listen" style="flex:0 0 auto;font-weight:bold;">Listen</button>'
             + (HAA_SERVER_AUTH.authenticated && HAA_SERVER_AUTH.isUserAdmin
                 ? '<button id="haa-galascan-benutzerverwaltung" type="button" '
                     + 'style="flex:0 0 auto;font-size:11px;font-weight:bold;cursor:pointer;">Zur Benutzerverwaltung</button>'
                 : '')
             + '</div>';
-        html += '<details id="haa-listen" style="margin:4px 0 7px;">'
-            + '<summary style="cursor:pointer;font-weight:bold;">Listen</summary>'
+        html += '<div id="haa-listen" hidden style="margin:4px 0 7px;">'
             + '<div aria-label="HASA-Listen" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">'
             + '<button id="haa-events-scans" type="button">Ereignisse und Scans</button>'
             + '<button id="haa-ressourcen" type="button">Ressourcen und Produktion</button>'
             + '<button id="haa-kampfbericht" type="button">Kampfberichte</button>'
             + '<button id="haa-adressbuch" type="button">Adressbuch</button>'
             + '<button id="haa-galascan-datenbank" type="button">Galaxiedatenbank</button>'
-            + '</div></details>';
+            + '</div></div>';
         const wasteWarning=baueHasaAbfallWarnungHtml();
         html+='<div id="haa-abfall-warnung" role="status"'+(wasteWarning?'':' hidden')+' style="font-size:12px;white-space:normal;margin:4px 0 8px;padding:8px;border:2px solid #ef4444;border-radius:4px;color:#fecaca;">'+wasteWarning+'</div>';
         const videoErinnerung=baueHasaVideoErinnerungHtml();
