@@ -533,3 +533,11 @@ Beobachtung vom 30.11.2026, provisorisches Gezeitenkraftwerk, angezeigte Ausbaus
 | Bauplatz | 2 | 2 | 100 % |
 
 Forschungskosten separat als `100 × Meta-Kosten / STPL-Kosten` je Ressource festhalten. Dafür fehlen Vergleichswerte derselben Forschung auf derselben Stufe.
+
+### Alpha 14 – Listen, Forschungsplanung und Treibstoffbonus
+
+**Listen** sammelt die direkten Einstiege zu Ereignissen und Scans, Ressourcen und Produktion, Kampfberichten, Adressbuch und Galaxiedatenbank.
+
+HASA baut die Forschungsplanung beim Öffnen auf. Beim Schließen wird die Ansicht abgebaut. Das Forschungsziel, der eingelesene Spielstand und der Forschungsalarm bleiben erhalten. Gültige Forschungen aus STAN oder TechTree stehen im Planer auf **vorhanden 0**, bis ihre Stufe eingelesen wurde.
+
+**Treibstoffvorkommen erschöpft** beendet den erfassten Förderbonus der betroffenen Kolonie. Ein später gestarteter Bonus bleibt bei nachträglich eingelesenen älteren Meldungen aktiv.

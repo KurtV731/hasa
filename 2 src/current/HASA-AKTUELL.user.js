@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.3.0-alpha.13
+// @version      1.3.0-alpha.14
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.3-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.3-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.3.0 Alpha 13';
+    const HASA_VERSION = '1.3.0 Alpha 14';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -460,7 +460,7 @@
 
     const HASA_EREIGNIS_KATALOG = [
         'Reiche Mineralvorkommen entdeckt', 'Reiche Metallvorkommen entdeckt',
-        'Unterirdischer Treibstoffsee entdeckt', 'Abschirmungsverbesserung',
+        'Unterirdischer Treibstoffsee entdeckt', 'Treibstoffvorkommen erschöpft', 'Abschirmungsverbesserung',
         'Meteorit abgefangen', 'Hohe Geburtenrate nach Stromausfall',
         'Laserkristalle', 'Hirnsteigerungsdroge', 'Motivationsvideo verfügbar', 'Motivationsvideo abgespielt',
         'Planet durchläuft Zeitanomalie', 'Soldatenaustauschprogramm',
@@ -835,7 +835,7 @@
         }
         scanneHasaEreignisDokument(document, new Set());
         (laden(STORAGE_EREIGNIS_REGISTER, []) || []).forEach(function(e){
-            if(e && (hasaWaterSubjects().includes(e.subject) || e.subject==='Motivationsvideo verliert Wirkung'))hasaProductionEvent(e);
+            if(e && (hasaWaterSubjects().includes(e.subject) || e.subject==='Motivationsvideo verliert Wirkung' || e.subject==='Treibstoffvorkommen erschöpft'))hasaProductionEvent(e);
             if(e && e.subject==='Motivationsvideo abgespielt'){
                 const start=hasaMotivationStartzeit(e.reportedTimeText);
                 if(start!==null && start+3600000>Date.now())hasaProductionEvent(e);
@@ -1558,7 +1558,7 @@
         if(subject==='Reiche Metallvorkommen entdeckt'){resource='metal';start=true;}
         if(subject==='Reiche Mineralvorkommen entdeckt'){resource='mineral';start=true;}
         if(subject==='Unterirdischer Treibstoffsee entdeckt'){resource='fuel';start=true;}
-        if (/(?:Metallvorkommen|Mineralvorkommen|Treibstoffsee).*(?:erschöpft|versiegt|beendet|vorbei|normalisiert)/i.test(subject)) {
+        if (/(?:Metallvorkommen|Mineralvorkommen|Treibstoffsee|Treibstoffvorkommen).*(?:erschöpft|versiegt|beendet|vorbei|normalisiert)/i.test(subject)) {
             resource=/Metall/i.test(subject)?'metal':/Mineral/i.test(subject)?'mineral':'fuel';end=true;
         }
         // Negative Wirkung nur aus ausdrücklich genannter Produktion ableiten,
@@ -4429,7 +4429,7 @@ return box;
     }
 
     function techTreeSpielstandNeuEinlesen() {
-        if (!window.confirm('Forschungs- und Gebäudestände für alle Planeten neu einlesen? Der alte Planungsstand wird nicht mehr verwendet. Besuche danach deine Forschungs- und Gebäudeseiten. Noch nicht gelesene Stufen gelten als unbekannt. Ziel, Ereignisse und Galaxiedaten bleiben erhalten.')) return false;
+        if (!window.confirm('Forschungs- und Gebäudestände für alle Planeten neu einlesen? Der alte Planungsstand wird nicht mehr verwendet. Besuche danach deine Forschungs- und Gebäudeseiten. Bekannte Forschungen beginnen im Planer bei Stufe 0, bis ihre Stufe eingelesen wurde. Ziel, Ereignisse und Galaxiedaten bleiben erhalten.')) return false;
         // Keep old snapshots intact; a durable generation selects a fresh namespace.
         speichern(STORAGE_TECHTREE_SPIELSTAND + '_neueinlesen', Date.now().toString(36) + '_' + Math.random().toString(36).slice(2));
         const owner = ereignisScannerBenutzer();
@@ -4497,8 +4497,12 @@ return box;
         if (!passt(eintrag)) eintrag = stand && stand[normalisiereTechTreeName(req.name)];
         if (!passt(eintrag)) eintrag = null;
         const level = eintrag && eintrag.level;
-        const aktuell = level !== null && level !== undefined && level !== '' && Number.isFinite(Number(level))
+        let aktuell = level !== null && level !== undefined && level !== '' && Number.isFinite(Number(level))
             && Number(level) >= 0 ? Number(level) : null;
+        if (aktuell === null && typ === 'research' && reqId) {
+            const objekt = (laden(STORAGE_TECHTREE_GRAPH, {}) || {})[reqId];
+            if (objekt?.type === 'research' || ermittleTechTreeTypAusStan(reqId, '') === 'research') aktuell = 0;
+        }
         return { aktuell: aktuell, erledigt: aktuell !== null && aktuell >= Number(req.level),
             bekannt: aktuell !== null, running: !!(eintrag && eintrag.running), targetLevel: eintrag && eintrag.targetLevel,
             seenAt: eintrag && eintrag.seenAt };
@@ -5062,7 +5066,7 @@ return box;
         html += '<b>Import & Datenbestand</b><button id="haa-stan-import" style="font-size:11px;">' + (daten ? 'XML-Datei aktualisieren' : 'STAN-XML einlesen') + '</button>';
         html += '<input id="haa-stan-datei" type="file" accept=".xml,text/xml,application/xml" style="display:none;"></div>';
 
-        if (laden(STORAGE_TECHTREE_SPIELSTAND + '_neueinlesen', '')) html += '<div style="margin-top:4px;color:#FFD27C;font-size:11px;">Neueinlesen aktiv: Forschungs- und Gebäudeseiten besuchen. Ungelesene Stufen bleiben unbekannt.</div>';
+        if (laden(STORAGE_TECHTREE_SPIELSTAND + '_neueinlesen', '')) html += '<div style="margin-top:4px;color:#FFD27C;font-size:11px;">Neueinlesen aktiv: Forschungs- und Gebäudeseiten besuchen. Bekannte Forschungen ohne eingelesene Stufe stehen auf 0.</div>';
         const aktuell = stanAktualitaet(daten);
         const aktuellFarbe = aktuell.state === 'green' ? '#7CFF7C' : aktuell.state === 'yellow' ? '#FFD27C' : '#FF8080';
         html += '<div style="margin-top:4px;color:' + aktuellFarbe + ';font-size:11px;">● ' + esc(aktuell.text) + (daten && daten.dataDate ? ' · Stand ' + esc(daten.dataDate) : '') + '</div>';
