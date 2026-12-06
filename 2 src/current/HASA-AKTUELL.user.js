@@ -2378,17 +2378,20 @@
             + (HASA_RUNDE_SERVERUEBERTRAGUNG_AKTIV && !galascannerApiSchluessel(false)
                 ? '<button id="haa-galascan-schluessel" type="button" style="flex:0 0 auto;font-size:11px;cursor:pointer;">API-Schlüssel</button>'
                 : '')
-            + '<button id="haa-galascan-datenbank" type="button" '
-            + 'style="flex:0 0 auto;font-size:11px;font-weight:bold;cursor:pointer;">Galaxiedatenbank</button>'
-            + '<button id="haa-adressbuch" type="button">Adressbuch</button>'
-            + '<button id="haa-events-scans" type="button" style="flex:0 0 auto;font-size:11px;cursor:pointer;">Events/Scans</button>'
-            + '<button id="haa-ressourcen" type="button" style="flex:0 0 auto;font-size:11px;cursor:pointer;">Ressourcen</button>'
-            + '<button id="haa-kampfbericht" type="button" style="flex:0 0 auto;font-size:11px;cursor:pointer;">Kampfbericht</button>'
             + (HAA_SERVER_AUTH.authenticated && HAA_SERVER_AUTH.isUserAdmin
                 ? '<button id="haa-galascan-benutzerverwaltung" type="button" '
                     + 'style="flex:0 0 auto;font-size:11px;font-weight:bold;cursor:pointer;">Zur Benutzerverwaltung</button>'
                 : '')
             + '</div>';
+        html += '<details id="haa-listen" style="margin:4px 0 7px;">'
+            + '<summary style="cursor:pointer;font-weight:bold;">Listen</summary>'
+            + '<div aria-label="HASA-Listen" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">'
+            + '<button id="haa-events-scans" type="button">Ereignisse und Scans</button>'
+            + '<button id="haa-ressourcen" type="button">Ressourcen und Produktion</button>'
+            + '<button id="haa-kampfbericht" type="button">Kampfberichte</button>'
+            + '<button id="haa-adressbuch" type="button">Adressbuch</button>'
+            + '<button id="haa-galascan-datenbank" type="button">Galaxiedatenbank</button>'
+            + '</div></details>';
         const wasteWarning=baueHasaAbfallWarnungHtml();
         html+='<div id="haa-abfall-warnung" role="status"'+(wasteWarning?'':' hidden')+' style="font-size:12px;white-space:normal;margin:4px 0 8px;padding:8px;border:2px solid #ef4444;border-radius:4px;color:#fecaca;">'+wasteWarning+'</div>';
         const videoErinnerung=baueHasaVideoErinnerungHtml();
