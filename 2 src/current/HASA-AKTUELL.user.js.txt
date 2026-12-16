@@ -1763,6 +1763,7 @@
         if (vorhanden) return false;
         berichte.push(bericht);
         speichern(STORAGE_PRDR_BERICHTE, berichte);
+        aktualisierePrdrSymboleInGalaxie();
         HAA_PRDR_STATUS = {
             ok: true,
             text: 'Sondenbericht gespeichert: '
@@ -1847,6 +1848,7 @@
 
     function pruefeAufNeuePrdrBerichte() {
         if (!istHasaFuerSitzungAktiv()) return;
+        aktualisierePrdrSymboleInGalaxie();
         findePrdrBerichtLinks().forEach(ladeUndSpeicherePrdrBericht);
         verarbeitePrdrUebertragung();
     }
@@ -2055,6 +2057,35 @@
             planets: planeten,
             message: 'System erkannt.'
         };
+    }
+
+    function aktualisierePrdrSymboleInGalaxie() {
+        const tabelle = document.querySelector('table.OrbitTable');
+        if (!tabelle) return;
+        const scan = projiziereHasaAsfiInLokalenScan(leseGalaxiesystemAusSichtbarerSeite());
+        const anzahlJeKoordinate = new Map();
+        const berichte = laden(STORAGE_PRDR_BERICHTE, []);
+        for (const bericht of Array.isArray(berichte) ? berichte : []) {
+            const koordinaten = bericht?.targetPlanet?.coordinate;
+            if (koordinaten) anzahlJeKoordinate.set(koordinaten, (anzahlJeKoordinate.get(koordinaten) || 0) + 1);
+        }
+        const planeten = new Map(scan.planets.map(planet => [planet.orbit, planet]));
+        for (const zeile of tabelle.rows) {
+            const zelle = zeile.cells[2];
+            if (!zelle) continue;
+            const planet = planeten.get(Number(zeile.cells[0].textContent.trim()));
+            const anzahl = scan.state === 'visible' && planet && !planet.changedByEvent
+                ? anzahlJeKoordinate.get(scan.galaxy + ':' + scan.system + ':' + planet.orbit) : 0;
+            if (anzahl) zelle.dataset.hasaPrdr = '★ PRDR ' + anzahl;
+            else delete zelle.dataset.hasaPrdr;
+        }
+        if (!document.getElementById('haa-prdr-symbole-stil')) {
+            const stil = document.createElement('style');
+            stil.id = 'haa-prdr-symbole-stil';
+            // Das Abzeichen ändert den ausgelesenen Planetennamen nicht.
+            stil.textContent = 'table.OrbitTable [data-hasa-prdr]::after{content:attr(data-hasa-prdr);display:inline-block;margin-left:.5em;padding:.1em .35em;border:1px solid #ffd27c;border-radius:.25em;background:#211d14;color:#ffd27c;font-weight:bold;white-space:nowrap}';
+            document.head.appendChild(stil);
+        }
     }
 
     function galascannerPayload(scan) {
@@ -7841,6 +7872,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         beendeHasaFensterInteraktion();
         setzeHasaSitzungAktiv(false);
         stoppeHasaLaufendeArbeit();
+        document.getElementById('haa-prdr-symbole-stil')?.remove();
         HAA_START_GELAUFEN = false;
         baueHasaBereitschaft();
     }
