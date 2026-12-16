@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.2
+// @version      1.4.0-alpha.3
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -60,7 +60,7 @@
 ==========================================================
  HASA – Horizon Ascension Assistant
 
- Version : 1.4.0 Alpha 2
+ Version : 1.4.0 Alpha 3
  Status  : Anmeldestatus, Tages-Sitzung und vorhandene Spielassistenten
  Build   : 2026-10-19
 
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 2';
+    const HASA_VERSION = '1.4.0 Alpha 3';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -7801,19 +7801,88 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
     const HASA_MAGAZIN_URL = 'https://horiversum.org/homepage/newspaper/';
     const HASA_MAGAZIN_DATEI = /^index_(\d{4})(\d{2})(\d{2})\d{4}\.xml$/;
 
-    async function ladeHasaMagazinDatei(datei) {
+    async function holeHasaMagazinBytes(datei) {
         const antwort = await fetch(new URL(datei, HASA_MAGAZIN_URL), {
             credentials: 'omit',
-            signal: AbortSignal.timeout(12000)
+            signal: AbortSignal.timeout(20000)
         });
-        if (antwort.status === 404) throw new Error('Für dieses Datum ist keine Ausgabe verfügbar.');
+        if (antwort.status === 404) throw new Error('Diese GalaxyMag-Datei ist nicht verfügbar.');
         if (!antwort.ok) throw new Error('GalaxyMag ist gerade nicht erreichbar (HTTP ' + antwort.status + ').');
-        const bytes = await antwort.arrayBuffer();
+        return antwort.arrayBuffer();
+    }
+
+    function dekodiereHasaMagazin(bytes) {
         try {
             return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         } catch (_) {
             return new TextDecoder('iso-8859-15').decode(bytes);
         }
+    }
+
+    async function ladeHasaMagazinDatei(datei) {
+        return dekodiereHasaMagazin(await holeHasaMagazinBytes(datei));
+    }
+
+    function leseHasaMagazinArchiv(bytes) {
+        const view = new DataView(bytes);
+        // Das ZIP-Verzeichnis enthält Namen und Größen, ohne alle Ausgaben entpacken zu müssen.
+        let ende = view.byteLength - 22;
+        const untergrenze = Math.max(0, ende - 65535);
+        for (; ende >= untergrenze; ende--) {
+            if (view.getUint32(ende, true) === 0x06054b50
+                && ende + 22 + view.getUint16(ende + 20, true) === view.byteLength) break;
+        }
+        if (ende < untergrenze || view.getUint16(ende + 4, true) || view.getUint16(ende + 6, true)) {
+            throw new Error('Das GalaxyMag-Jahresarchiv ist kein lesbares ZIP.');
+        }
+        const ausgaben = new Map();
+        const decoder = new TextDecoder();
+        const anzahl = view.getUint16(ende + 10, true);
+        let offset = view.getUint32(ende + 16, true);
+        for (let i = 0; i < anzahl; i++) {
+            if (offset + 46 > ende || view.getUint32(offset, true) !== 0x02014b50) {
+                throw new Error('Das GalaxyMag-Archivverzeichnis ist beschädigt.');
+            }
+            const namenlaenge = view.getUint16(offset + 28, true);
+            const naechster = offset + 46 + namenlaenge + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+            if (naechster > ende) throw new Error('Das GalaxyMag-Archivverzeichnis ist unvollständig.');
+            const name = decoder.decode(new Uint8Array(bytes, offset + 46, namenlaenge)).split('/').pop();
+            if (HASA_MAGAZIN_DATEI.test(name)) {
+                ausgaben.set(name, {
+                    verfahren: view.getUint16(offset + 10, true),
+                    laenge: view.getUint32(offset + 20, true),
+                    original: view.getUint32(offset + 24, true),
+                    position: view.getUint32(offset + 42, true)
+                });
+            }
+            offset = naechster;
+        }
+        return { bytes, ausgaben };
+    }
+
+    async function entpackeHasaMagazinAusgabe(archiv, datei) {
+        const eintrag = archiv.ausgaben.get(datei);
+        const view = new DataView(archiv.bytes);
+        const kopf = eintrag.position;
+        if (kopf + 30 > view.byteLength || view.getUint32(kopf, true) !== 0x04034b50) {
+            throw new Error('Die verpackte GalaxyMag-Ausgabe ist beschädigt.');
+        }
+        const beginn = kopf + 30 + view.getUint16(kopf + 26, true) + view.getUint16(kopf + 28, true);
+        if (beginn + eintrag.laenge > view.byteLength || eintrag.original > 2 * 1024 * 1024) {
+            throw new Error('Die verpackte GalaxyMag-Ausgabe hat eine ungültige Größe.');
+        }
+        const daten = new Uint8Array(archiv.bytes, beginn, eintrag.laenge);
+        if (eintrag.verfahren === 0) return dekodiereHasaMagazin(daten);
+        if (eintrag.verfahren !== 8) throw new Error('Dieses GalaxyMag-ZIP verwendet eine unbekannte Kompression.');
+        let entpacker;
+        try {
+            entpacker = new DecompressionStream('deflate-raw');
+        } catch (_) {
+            throw new Error('Dieser Browser unterstützt das Entpacken der GalaxyMag-Jahresarchive nicht.');
+        }
+        const bytes = await new Response(new Blob([daten]).stream().pipeThrough(entpacker)).arrayBuffer();
+        if (bytes.byteLength !== eintrag.original) throw new Error('Die entpackte GalaxyMag-Ausgabe ist unvollständig.');
+        return dekodiereHasaMagazin(bytes);
     }
 
     function hasaMagazinDatum(datei) {
@@ -7828,7 +7897,20 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
     }
 
     function leseHasaMagazinArtikel(xml) {
-        const doc = new DOMParser().parseFromString(xml, 'application/xml');
+        const parser = new DOMParser();
+        let doc = parser.parseFromString(xml, 'application/xml');
+        if (doc.querySelector('parsererror')) {
+            // Ältere Ausgaben enthalten teils HTML-Entities, nackte & oder „<3“ in Texten.
+            const korrigiert = xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>|&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)(?:[A-Za-z][A-Za-z0-9]+;)?|<(?=\d)/g, fund => {
+                if (fund.startsWith('<![')) return fund;
+                if (fund === '<') return '&lt;';
+                const text = fund === '&' ? fund
+                    : parser.parseFromString('<textarea>' + fund + '</textarea>', 'text/html').querySelector('textarea').value;
+                return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+                    .replaceAll('"', '&quot;').replaceAll("'", '&apos;');
+            });
+            doc = parser.parseFromString(korrigiert, 'application/xml');
+        }
         if (doc.documentElement?.nodeName !== 'ROOT' || doc.querySelector('parsererror')) {
             throw new Error('Die Ausgabe konnte nicht als GalaxyMag-XML gelesen werden.');
         }
@@ -7875,79 +7957,160 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         dialog.setAttribute('aria-labelledby', 'haa-magazin-titel');
         dialog.innerHTML = `
             <style>
-                #haa-magazin{box-sizing:border-box;width:min(760px,94vw);max-height:88vh;overflow:auto;padding:20px;border:1px solid #8692a4;border-radius:10px;background:#18202c;color:#f0f3f8;font:16px/1.5 system-ui}
+                #haa-magazin{box-sizing:border-box;width:min(760px,94vw);height:min(88vh,900px);overflow:hidden;padding:0;border:1px solid #8692a4;border-radius:10px;background:#18202c;color:#f0f3f8;font:16px/1.5 system-ui}
+                #haa-magazin[open]{display:flex;flex-direction:column}
                 #haa-magazin::backdrop{background:#0009}
-                #haa-magazin header,#haa-magazin form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-                #haa-magazin header{justify-content:space-between}
-                #haa-magazin h2,#haa-magazin h3,#haa-magazin h4{color:#f3d48f;margin:.4em 0}
-                #haa-magazin button,#haa-magazin input{font:inherit;padding:5px 9px;border:1px solid #8997aa;border-radius:5px;background:#2d3a4b;color:#fff;color-scheme:dark;cursor:pointer}
-                #haa-magazin article{border-top:1px solid #586578;padding:10px 0}
-                #haa-magazin form{border-top:1px solid #586578;padding-top:12px}
+                #haa-magazin header{padding:10px 16px;border-bottom:1px solid #586578;flex:none}
+                #haa-magazin header>div,#haa-magazin nav,#haa-magazin form{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+                #haa-magazin header>div:first-child{justify-content:space-between}
+                #haa-magazin h2,#haa-magazin h3,#haa-magazin h4{color:#f3d48f;margin:.35em 0}
+                #haa-magazin button,#haa-magazin input,#haa-magazin select{font:inherit;padding:5px 9px;border:1px solid #8997aa;border-radius:5px;background:#2d3a4b;color:#fff;color-scheme:dark;cursor:pointer;max-width:100%}
+                #haa-magazin button:disabled{opacity:.55;cursor:default}
+                #haa-magazin [data-mag-status]{margin:4px 0 0}
+                #haa-magazin [data-mag-ausgabe]{flex:1;min-height:0;overflow:auto;padding:0 16px 16px;overscroll-behavior:contain}
+                #haa-magazin article{border-bottom:1px solid #586578;padding:8px 0}
                 #haa-magazin .haa-mag-tabelle{overflow:auto}
                 #haa-magazin table{border-collapse:collapse}
                 #haa-magazin td{border:1px solid #718094;padding:4px 10px;color:#f0f3f8}
             </style>
-            <header><h2 id="haa-magazin-titel">GalaxyMag</h2><button type="button" data-mag-schliessen>Schließen</button></header>
-            <p data-mag-status role="status"></p>
-            <div data-mag-ausgabe></div>
-            <form>
-                <label for="haa-magazin-datum">Archivdatum</label>
-                <input id="haa-magazin-datum" type="date" required>
-                <button type="submit">Ausgabe laden</button>
-                <button type="button" data-mag-neueste>Neueste Ausgabe</button>
-            </form>`;
+            <header>
+                <div><h2 id="haa-magazin-titel">GalaxyMag</h2><button type="button" data-mag-schliessen>Schließen</button></div>
+                <nav aria-label="Ausgaben durchblättern">
+                    <button type="button" data-mag-aelter disabled>← Ältere Ausgabe</button>
+                    <button type="button" data-mag-neuer disabled>Neuere Ausgabe →</button>
+                    <button type="button" data-mag-neueste>Neueste Ausgabe</button>
+                </nav>
+                <div>
+                    <label for="haa-magazin-jahr">Archivjahr</label>
+                    <select id="haa-magazin-jahr" disabled></select>
+                    <label for="haa-magazin-auswahl">Ausgabe</label>
+                    <select id="haa-magazin-auswahl" disabled></select>
+                </div>
+                <form>
+                    <label for="haa-magazin-datum">Zum Datum springen</label>
+                    <input id="haa-magazin-datum" type="date" required>
+                    <button type="submit">Ausgabe laden</button>
+                </form>
+                <p data-mag-status role="status"></p>
+            </header>
+            <div data-mag-ausgabe tabindex="0" aria-label="Artikel der Ausgabe"></div>`;
         const status = dialog.querySelector('[data-mag-status]');
         const inhalt = dialog.querySelector('[data-mag-ausgabe]');
         const datum = dialog.querySelector('input');
-        const cache = new Map();
-        let index = [];
+        const jahrwahl = dialog.querySelector('#haa-magazin-jahr');
+        const auswahl = dialog.querySelector('#haa-magazin-auswahl');
+        const aelter = dialog.querySelector('[data-mag-aelter]');
+        const neuer = dialog.querySelector('[data-mag-neuer]');
+        const archive = new Map();
+        const archivDateien = new Map();
+        let direkt = [];
+        let jahre = [];
+        let ausgabe = null;
         let anfrage = 0;
 
-        async function artikelZu(datei) {
-            if (!cache.has(datei)) {
-                cache.set(datei, leseHasaMagazinArtikel(await ladeHasaMagazinDatei(datei)));
-            }
-            return cache.get(datei);
+        function ausgabetitel(datei) {
+            const tag = hasaMagazinDatum(datei).split('-').reverse().join('.');
+            return tag + ', ' + datei.slice(14, 16) + ':' + datei.slice(16, 18);
         }
 
-        async function ladenUndAnzeigen(datei, letzteMitArtikeln = false) {
+        async function ladeIndex() {
+            const html = await ladeHasaMagazinDatei('index.php');
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const links = Array.from(doc.querySelectorAll('a[href]'), link => link.getAttribute('href'));
+            direkt = [...new Set(links.filter(name => HASA_MAGAZIN_DATEI.test(name)))].sort().reverse();
+            for (const link of links) {
+                const match = link.match(/^archiv\/year_(\d{4})\.zip$/);
+                if (match) archivDateien.set(match[1], link);
+            }
+            jahre = [...new Set([...archivDateien.keys(), ...direkt.map(name => name.slice(6, 10))])].sort().reverse();
+            jahrwahl.replaceChildren(...jahre.map(jahr => new Option(jahr, jahr)));
+            jahrwahl.disabled = !jahre.length;
+        }
+
+        async function ladeArchiv(jahr) {
+            if (!archivDateien.has(jahr)) return null;
+            if (!archive.has(jahr)) {
+                const arbeit = holeHasaMagazinBytes(archivDateien.get(jahr))
+                    .then(leseHasaMagazinArchiv)
+                    .catch(fehler => {
+                        archive.delete(jahr);
+                        throw fehler;
+                    });
+                archive.set(jahr, arbeit);
+            }
+            return archive.get(jahr);
+        }
+
+        async function katalog(jahr) {
+            const archiv = await ladeArchiv(jahr);
+            const live = direkt.filter(datei => datei.slice(6, 10) === jahr);
+            return [...new Set([...live, ...(archiv?.ausgaben.keys() || [])])].sort().reverse()
+                .map(datei => ({ datei, jahr, archiv: live.includes(datei) ? null : archiv }));
+        }
+
+        async function nachbar(aktuell, richtung) {
+            const richtungPasst = eintrag => richtung < 0 ? eintrag.datei < aktuell.datei : eintrag.datei > aktuell.datei;
+            const beginn = jahre.indexOf(aktuell.jahr);
+            for (let i = beginn; i >= 0 && i < jahre.length; i -= richtung) {
+                const liste = await katalog(jahre[i]);
+                if (richtung > 0) liste.reverse();
+                const treffer = liste.find(richtungPasst);
+                if (treffer) return treffer;
+            }
+            return null;
+        }
+
+        async function artikelZu(eintrag) {
+            const xml = eintrag.archiv
+                ? await entpackeHasaMagazinAusgabe(eintrag.archiv, eintrag.datei)
+                : await ladeHasaMagazinDatei(eintrag.datei);
+            return leseHasaMagazinArtikel(xml);
+        }
+
+        async function anzeigen(ermittleAusgabe, letzteMitArtikeln = false) {
             const auftrag = ++anfrage;
             status.textContent = 'Ausgabe wird geladen …';
-            inhalt.replaceChildren();
             try {
-                if (!datei) {
-                    const html = await ladeHasaMagazinDatei('index.php');
-                    const doc = new DOMParser().parseFromString(html, 'text/html');
-                    index = [...new Set(Array.from(doc.querySelectorAll('a[href]'), link => link.getAttribute('href'))
-                        .filter(name => HASA_MAGAZIN_DATEI.test(name)))].sort().reverse();
-                    datei = index[0];
-                    if (!datei) throw new Error('Im GalaxyMag-Index wurde keine Ausgabe gefunden.');
+                let eintrag = await ermittleAusgabe();
+                if (auftrag !== anfrage) return;
+                if (!eintrag) {
+                    status.textContent = 'Keine weitere passende Ausgabe verfügbar.';
+                    return;
                 }
-                let artikel = await artikelZu(datei);
-                if (letzteMitArtikeln && !artikel.length) {
-                    for (const aeltere of index.filter(name => name < datei)) {
-                        if (auftrag !== anfrage) return;
-                        const treffer = await artikelZu(aeltere);
-                        if (treffer.length) {
-                            datei = aeltere;
-                            artikel = treffer;
-                            break;
-                        }
+                let artikel = await artikelZu(eintrag);
+                if (letzteMitArtikeln) {
+                    while (!artikel.length && auftrag === anfrage) {
+                        const kandidat = await nachbar(eintrag, -1);
+                        if (!kandidat) break;
+                        eintrag = kandidat;
+                        artikel = await artikelZu(eintrag);
                     }
                 }
                 if (auftrag !== anfrage) return;
-                const iso = hasaMagazinDatum(datei);
-                datum.value = iso;
-                const ausgabedatum = iso.split('-').reverse().join('.');
-                status.textContent = 'Ausgabe vom ' + ausgabedatum + ' · ' + (artikel.length === 1 ? '1 Artikel' : (artikel.length || 'keine') + ' Artikel');
+                ausgabe = eintrag;
+                datum.value = hasaMagazinDatum(eintrag.datei);
+                jahrwahl.value = eintrag.jahr;
+                aelter.disabled = false;
+                neuer.disabled = eintrag.datei === direkt[0];
+                status.textContent = 'Ausgabe vom ' + ausgabetitel(eintrag.datei) + ' · ' + (artikel.length || 'keine') + ' Artikel';
                 inhalt.replaceChildren(...artikel.map(zeigeHasaMagazinArtikel));
-                if (!artikel.length && !letzteMitArtikeln && index.some(name => name < datei)) {
+                inhalt.scrollTop = 0;
+                if (!artikel.length && !letzteMitArtikeln) {
                     const taste = hasaMagazinElement('button', 'Letzte Ausgabe mit Artikeln');
                     taste.type = 'button';
-                    taste.onclick = () => ladenUndAnzeigen(datei, true);
+                    taste.onclick = () => anzeigen(() => eintrag, true);
                     inhalt.append(taste);
                 }
-                if (!artikel.length && letzteMitArtikeln) status.textContent += ' · keine ältere Ausgabe mit Artikeln im Index gefunden';
+                if (!artikel.length && letzteMitArtikeln) status.textContent += ' · keine frühere Ausgabe mit Artikeln gefunden';
+                // Die aktuelle Ausgabe bleibt lesbar, während die Auswahlliste des Jahres lädt.
+                auswahl.disabled = true;
+                const liste = await katalog(eintrag.jahr).catch(() => direkt
+                    .filter(datei => datei.slice(6, 10) === eintrag.jahr).map(datei => ({ datei })));
+                if (auftrag !== anfrage) return;
+                if (!liste.some(item => item.datei === eintrag.datei)) liste.unshift(eintrag);
+                auswahl.replaceChildren(...liste.map(item => new Option(ausgabetitel(item.datei), item.datei)));
+                auswahl.value = eintrag.datei;
+                auswahl.disabled = false;
             } catch (fehler) {
                 if (auftrag === anfrage) status.textContent = fehler.name === 'TimeoutError'
                     ? 'GalaxyMag antwortet gerade zu langsam. Bitte erneut versuchen.'
@@ -7955,14 +8118,42 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
             }
         }
 
+        function neuesteAusgabe() {
+            return anzeigen(async () => {
+                if (!jahre.length) await ladeIndex();
+                if (!direkt.length) throw new Error('Im GalaxyMag-Index wurde keine aktuelle Ausgabe gefunden.');
+                return { datei: direkt[0], jahr: direkt[0].slice(6, 10) };
+            });
+        }
+
         dialog.querySelector('[data-mag-schliessen]').onclick = () => dialog.close();
-        dialog.querySelector('[data-mag-neueste]').onclick = () => ladenUndAnzeigen();
+        dialog.querySelector('[data-mag-neueste]').onclick = neuesteAusgabe;
+        aelter.onclick = () => anzeigen(() => nachbar(ausgabe, -1));
+        neuer.onclick = () => anzeigen(() => nachbar(ausgabe, 1));
+        jahrwahl.onchange = () => {
+            const jahr = jahrwahl.value;
+            anzeigen(async () => (await katalog(jahr))[0]);
+        };
+        auswahl.onchange = () => {
+            const jahr = ausgabe.jahr;
+            const datei = auswahl.value;
+            anzeigen(async () => (await katalog(jahr)).find(item => item.datei === datei));
+        };
         dialog.querySelector('form').onsubmit = event => {
             event.preventDefault();
             const tag = datum.value;
             if (!/^\d{4}-\d{2}-\d{2}$/.test(tag)) return;
-            ladenUndAnzeigen(index.find(name => hasaMagazinDatum(name) === tag)
-                || 'index_' + tag.replaceAll('-', '') + '1900.xml');
+            const jahr = tag.slice(0, 4);
+            anzeigen(async () => {
+                if (!jahre.length) await ladeIndex();
+                const live = direkt.find(datei => hasaMagazinDatum(datei) === tag);
+                if (live) return { datei: live, jahr };
+                for (const paket of [jahr, String(Number(jahr) + 1)]) {
+                    const eintrag = (await katalog(paket)).find(item => hasaMagazinDatum(item.datei) === tag);
+                    if (eintrag) return eintrag;
+                }
+                return { datei: 'index_' + tag.replaceAll('-', '') + '1900.xml', jahr };
+            });
         };
         dialog.addEventListener('close', () => {
             anfrage++;
@@ -7970,7 +8161,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         });
         document.body.append(dialog);
         dialog.showModal();
-        ladenUndAnzeigen();
+        neuesteAusgabe();
     }
 
     async function hasaAddressMagazine(owner){
