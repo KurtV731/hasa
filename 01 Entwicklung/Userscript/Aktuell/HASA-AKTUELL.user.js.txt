@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.1
+// @version      1.4.0-alpha.2
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -60,7 +60,7 @@
 ==========================================================
  HASA – Horizon Ascension Assistant
 
- Version : 1.4.0 Alpha 1
+ Version : 1.4.0 Alpha 2
  Status  : Anmeldestatus, Tages-Sitzung und vorhandene Spielassistenten
  Build   : 2026-10-19
 
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 1';
+    const HASA_VERSION = '1.4.0 Alpha 2';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -238,6 +238,7 @@
     const HASA_GALASCAN_API_URL = 'https://hasa.li/api/systems.php';
     const HASA_PRDR_API_URL = 'https://hasa.li/api/prospection-reports.php';
     const HASA_GALAXY_DB_URL = 'https://hasa.li/api/galaxy.php';
+    const HASA_GALAXY_READ_URL = 'https://hasa.li/api/galaxy-read.php';
     const HASA_USER_ADMIN_URL = 'https://hasa.li/api/user-admin.php';
     const HASA_AUTH_STATUS_URL = 'https://hasa.li/api/auth-status.php';
     const HASA_LOGIN_URL = 'https://hasa.li/api/login.php?next=galaxy.php%3Fround%3D8';
@@ -254,6 +255,7 @@
     const HAA_PRDR_URL_ZULETZT = new Map();
     let HAA_PRDR_STATUS = null;
     let HAA_PRDR_SENDET = false;
+    let HAA_PRDR_SYSTEM = null;
     let HAA_AUTH_TIMER = null;
     let HAA_AUTH_ABFRAGE = null;
     let HAA_ANMELDEFENSTER = null;
@@ -2059,25 +2061,95 @@
         };
     }
 
+    function hasaPrdrSystemSchluessel(scan) {
+        if (scan.state !== 'visible' || !HAA_SERVER_AUTH.authenticated
+            || HAA_SERVER_AUTH.passwordChangeRequired || !HAA_SERVER_AUTH.userId) return null;
+        return [HAA_SERVER_AUTH.userId, HASA_RUNDE, scan.galaxy, scan.system].join(':');
+    }
+
+    async function ladeHasaPrdrSystemzahlen(scan) {
+        const schluessel = hasaPrdrSystemSchluessel(scan);
+        if (!schluessel) {
+            HAA_PRDR_SYSTEM = null;
+            return;
+        }
+        if (HAA_PRDR_SYSTEM?.schluessel === schluessel && Date.now() < HAA_PRDR_SYSTEM.naechsteAbfrage) return;
+        const stand = {
+            schluessel,
+            anzahl: HAA_PRDR_SYSTEM?.schluessel === schluessel ? HAA_PRDR_SYSTEM.anzahl : new Map(),
+            naechsteAbfrage: Infinity
+        };
+        HAA_PRDR_SYSTEM = stand;
+        const params = new URLSearchParams({ round: HASA_RUNDE, galaxy: scan.galaxy, system: scan.system });
+        try {
+            const antwort = await hasaJsonRequest({ url: HASA_GALAXY_READ_URL + '?' + params, timeout: 10000 });
+            if (Number(antwort.round) !== HASA_RUNDE || !Array.isArray(antwort.data)) {
+                throw new Error('Ungültige Antwort der Galaxiedatenbank');
+            }
+            const zahlen = new Map();
+            for (const system of antwort.data) {
+                if (Number(system.galaxy) !== scan.galaxy || Number(system.system) !== scan.system) continue;
+                for (const planet of system.planets || []) {
+                    const orbit = Number(planet.orbit);
+                    const anzahl = Number(planet.report_count);
+                    if (Number.isSafeInteger(orbit) && orbit > 0 && Number.isSafeInteger(anzahl) && anzahl > 0) {
+                        zahlen.set(orbit, Math.max(anzahl, zahlen.get(orbit) || 0));
+                    }
+                }
+            }
+            stand.anzahl = zahlen;
+        } catch (_) {
+            stand.anzahl = new Map();
+        } finally {
+            stand.naechsteAbfrage = Date.now() + 60000;
+            if (HAA_PRDR_SYSTEM === stand && istHasaFuerSitzungAktiv()) {
+                aktualisierePrdrSymboleInGalaxie();
+            }
+        }
+    }
+
+    function hasaPrdrMarkenJeOrbit(scan) {
+        const marken = new Map();
+        if (scan.state !== 'visible') return marken;
+        const prefix = scan.galaxy + ':' + scan.system + ':';
+        const lokal = new Map();
+        const berichte = laden(STORAGE_PRDR_BERICHTE, []);
+        for (const bericht of Array.isArray(berichte) ? berichte : []) {
+            const koordinaten = String(bericht?.targetPlanet?.coordinate || '');
+            if (!koordinaten.startsWith(prefix)) continue;
+            const orbit = Number(koordinaten.slice(prefix.length));
+            lokal.set(orbit, (lokal.get(orbit) || 0) + 1);
+        }
+        const server = HAA_PRDR_SYSTEM?.schluessel === hasaPrdrSystemSchluessel(scan)
+            ? HAA_PRDR_SYSTEM.anzahl : null;
+        for (const planet of scan.planets) {
+            if (planet.changedByEvent) continue;
+            // Lokale und bereits übertragene Berichte können identisch sein.
+            const anzahl = Math.max(lokal.get(planet.orbit) || 0, server?.get(planet.orbit) || 0);
+            if (anzahl > 0) marken.set(planet.orbit, '★ PRDR ' + anzahl);
+        }
+        return marken;
+    }
+
     function aktualisierePrdrSymboleInGalaxie() {
         const tabelle = document.querySelector('table.OrbitTable');
         if (!tabelle) return;
         const scan = projiziereHasaAsfiInLokalenScan(leseGalaxiesystemAusSichtbarerSeite());
-        const anzahlJeKoordinate = new Map();
-        const berichte = laden(STORAGE_PRDR_BERICHTE, []);
-        for (const bericht of Array.isArray(berichte) ? berichte : []) {
-            const koordinaten = bericht?.targetPlanet?.coordinate;
-            if (koordinaten) anzahlJeKoordinate.set(koordinaten, (anzahlJeKoordinate.get(koordinaten) || 0) + 1);
-        }
-        const planeten = new Map(scan.planets.map(planet => [planet.orbit, planet]));
-        for (const zeile of tabelle.rows) {
-            const zelle = zeile.cells[2];
-            if (!zelle) continue;
-            const planet = planeten.get(Number(zeile.cells[0].textContent.trim()));
-            const anzahl = scan.state === 'visible' && planet && !planet.changedByEvent
-                ? anzahlJeKoordinate.get(scan.galaxy + ':' + scan.system + ':' + planet.orbit) : 0;
-            if (anzahl) zelle.dataset.hasaPrdr = '★ PRDR ' + anzahl;
+        ladeHasaPrdrSystemzahlen(scan);
+        const marken = hasaPrdrMarkenJeOrbit(scan);
+        function setzeMarke(zelle, orbit) {
+            const marke = marken.get(orbit);
+            if (marke) zelle.dataset.hasaPrdr = marke;
             else delete zelle.dataset.hasaPrdr;
+        }
+        for (const zeile of tabelle.rows) {
+            if (zeile.cells[2]) setzeMarke(zeile.cells[2], Number(zeile.cells[0].textContent.trim()));
+        }
+        const scanner = document.getElementById('haa-prdr-scanner-tabelle');
+        if (scanner?.dataset.system === scan.galaxy + ':' + scan.system) {
+            for (const zelle of scanner.querySelectorAll('[data-hasa-orbit]')) {
+                setzeMarke(zelle, Number(zelle.dataset.hasaOrbit));
+            }
         }
         if (!document.getElementById('haa-prdr-symbole-stil')) {
             const stil = document.createElement('style');
@@ -2457,27 +2529,20 @@
         anzeigeScan = projiziereHasaAsfiInLokalenScan(anzeigeScan);
 
         let html = '<div style="padding:4px 0 2px 0;">';
-        const sondenBerichte = laden(STORAGE_PRDR_BERICHTE, []);
-        const sichereSondenBerichte = Array.isArray(sondenBerichte) ? sondenBerichte : [];
+        const marken = hasaPrdrMarkenJeOrbit(anzeigeScan);
 
         if (anzeigeScan.state === 'visible') {
-            html += '<table style="width:100%;margin-top:2px;border-collapse:collapse;color:#eee;">';
+            html += '<table id="haa-prdr-scanner-tabelle" data-system="' + esc(anzeigeScan.galaxy + ':' + anzeigeScan.system)
+                + '" style="width:100%;margin-top:2px;border-collapse:collapse;color:#eee;">';
             html += '<tr style="color:#aaa;"><td>Orbit</td><td>Planet</td><td>Typ</td><td>Herrscher</td><td>Status</td></tr>';
             for (let orbit = 1; orbit <= 14; orbit++) {
                 const planet = anzeigeScan.planets.find(function (eintrag) {
                     return eintrag.orbit === orbit;
                 });
                 if (planet) {
-                    const planetKoordinate = anzeigeScan.galaxy + ':' + anzeigeScan.system + ':' + orbit;
-                    const berichtAnzahl = sichereSondenBerichte.filter(function (bericht) {
-                        return !planet.changedByEvent && bericht && bericht.targetPlanet
-                            && String(bericht.targetPlanet.coordinate || '') === planetKoordinate;
-                    }).length;
-                    const sondenMarke = berichtAnzahl > 0
-                        ? '<span title="' + esc(berichtAnzahl + ' Sondenbericht' + (berichtAnzahl === 1 ? '' : 'e'))
-                            + '" style="color:#FFD27C;font-weight:bold;cursor:help;">★' + esc(berichtAnzahl) + '</span> '
-                        : '';
-                    html += '<tr><td>' + esc(orbit) + '</td><td>' + sondenMarke + esc(planet.name) + '</td>';
+                    const marke = marken.get(orbit);
+                    html += '<tr><td>' + esc(orbit) + '</td><td data-hasa-orbit="' + orbit + '"'
+                        + (marke ? ' data-hasa-prdr="' + esc(marke) + '"' : '') + '>' + esc(planet.name) + '</td>';
                     html += '<td>' + esc(planet.type) + '</td><td>' + esc(planet.ruler || '–') + '</td>';
                     html += '<td>' + esc(planet.status || '–') + '</td></tr>';
                 } else {
@@ -3700,6 +3765,7 @@
                 + '#haa-box details.haa-accordion>summary{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;}'
                 + '#haa-box .haa-bereich-inhalt{width:100%;min-width:0;max-width:100%;overflow-x:auto;overflow-wrap:anywhere;word-break:break-word;}'
                 + '#haa-box .haa-bereich-inhalt table{max-width:none;}'
+                + '#haa-prdr-scanner-tabelle [data-hasa-prdr]::after{content:attr(data-hasa-prdr);display:inline-block;margin-left:.5em;padding:0 .25em;border-radius:.25em;background:#ffd27c;color:#211d14;font-weight:bold;white-space:nowrap;}'
                 + '#haa-box button,#haa-box input,#haa-box select,#haa-box textarea{max-width:100%;}'
                 + '#haa-box>div:first-child{min-width:0;max-width:100%;flex-wrap:wrap;}';
             document.head.appendChild(breitenStil);
@@ -8052,6 +8118,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         beendeHasaFensterInteraktion();
         setzeHasaSitzungAktiv(false);
         stoppeHasaLaufendeArbeit();
+        HAA_PRDR_SYSTEM = null;
         document.getElementById('haa-prdr-symbole-stil')?.remove();
         HAA_START_GELAUFEN = false;
         baueHasaBereitschaft();
