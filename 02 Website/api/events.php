@@ -13,8 +13,25 @@ if(!hasaEventsAvailable($pdo)){
     hasaAuthPage('Ereignislisten','<h1>Ereignislisten</h1><p>Die einmalige Einrichtung fehlt noch.</p>'.((int)($user['can_manage_user_admins']??0)?'<p><a href="events-install.php">Ereignislisten einrichten</a></p>':'<p>Bitte die Benutzerleitung um Einrichtung bitten.</p>'));exit;
 }
 $round=hasaRound($_GET['round']??null);$view=in_array($_GET['view']??'', ['hub','sheet','event','active','asfi','guild','production','combat','videos','breakthroughs'],true)?$_GET['view']:'hub';
+$videoFamily = hasaEventFamily('video');
+if (($view === 'sheet' && ($_GET['type'] ?? '') === 'video')
+    || ($view === 'event' && in_array($_GET['subject'] ?? null, $videoFamily['aliases'], true))) {
+    $view = 'videos';
+}
 $offset=filter_var($_GET['offset']??0,FILTER_VALIDATE_INT);if($offset===false||$offset<0||$offset>1000000)hasaAuthError('Ungültige Seite.',400);
 $navigation=hasaEventInformationStyle().'<nav aria-label="HASA Bereiche"><p><a href="galaxy.php?round='.$round.'">Galaxiedatenbank</a> · <a href="events.php?view=hub&amp;round='.$round.'">Events/Scans</a> · <a href="events.php?view=production&amp;round='.$round.'">Ressourcen</a> · <a href="events.php?view=combat&amp;round='.$round.'">Kampfbericht</a></p></nav>';
+if ($view === 'videos') {
+    if (($_GET['stats'] ?? '') === '1') {
+        $window = hasaJournalWindow();
+        $summary = hasaJournalSummary($pdo, $user, $round, $window);
+        $rows = hasaEventFamilyRows($pdo, $user, $round, $videoFamily, $window, $offset);
+        $body = hasaEventFamilyHtml($videoFamily, $summary, $rows, $round, $offset);
+    } else {
+        $body = hasaVideoCounterHtml(hasaReceivedVideoCount($pdo, (int)$user['id']), $round, true);
+    }
+    hasaAuthPage('Motivationsvideos', $navigation.$body, false);
+    exit;
+}
 if($view==='sheet'){
     $id=$_GET['type']??'';
     if(!is_string($id) || !($family=hasaEventFamily($id))) hasaAuthError('Unbekanntes Datenblatt.',404);
@@ -32,7 +49,7 @@ if(in_array($view,['hub','event','guild','combat'],true)){
     }
     $window=hasaJournalWindow();$summary=hasaJournalSummary($pdo,$user,$round,$window);
     if($view==='hub'){
-        hasaAuthPage('Events/Scans',$navigation.hasaEventMatrixHtml($summary,hasaEventCatalogRows($pdo,$user,$round,$window),$round,hasaEventObservedPlanets($pdo,$user,$round)),false);exit;
+        hasaAuthPage('Events/Scans',$navigation.hasaEventMatrixHtml($summary,hasaEventCatalogRows($pdo,$user,$round,$window),$round,hasaEventObservedPlanets($pdo,$user,$round),hasaReceivedVideoCount($pdo,(int)$user['id'])),false);exit;
     }
     $subject=$view==='guild'?'Treffen des Gildenvorstandes':($_GET['subject']??'');
     if(!is_string($subject)||trim($subject)===''||mb_strlen($subject,'UTF-8')>240)hasaAuthError('Ungültiger Ereignistyp.',400);
@@ -44,10 +61,10 @@ if(in_array($view,['hub','event','guild','combat'],true)){
     $rows=hasaJournalRows($pdo,$user,$round,$subject,$window,$offset);
     hasaAuthPage($subject,$navigation.hasaEventPlainListHtml($subject,$summary,$rows,$round,$offset),false);exit;
 }
-if(in_array($view,['videos','breakthroughs','production'],true)){
+if(in_array($view,['breakthroughs','production'],true)){
     $now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
     if($view==='production'){$title='Ressourcenverlauf';$body=hasaResourceHistoryHtml($pdo,$user,$round,$now);}
-    else{$title=$view==='videos'?'Motivationsvideos':'Technologische Durchbrüche';$body=hasaPersonalHistoryHtml($pdo,$user,$round,$view,$now);}
+    else{$title='Technologische Durchbrüche';$body=hasaPersonalHistoryHtml($pdo,$user,$round,$view,$now);}
     hasaAuthPage($title,$navigation.$body,false);exit;
 }
 $rows=[];$headers=[];$title='';
