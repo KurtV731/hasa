@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.3
+// @version      1.4.0-alpha.4
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -60,7 +60,7 @@
 ==========================================================
  HASA – Horizon Ascension Assistant
 
- Version : 1.4.0 Alpha 3
+ Version : 1.4.0 Alpha 4
  Status  : Anmeldestatus, Tages-Sitzung und vorhandene Spielassistenten
  Build   : 2026-10-19
 
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 3';
+    const HASA_VERSION = '1.4.0 Alpha 4';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -7885,6 +7885,63 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         return dekodiereHasaMagazin(bytes);
     }
 
+    function oeffneHasaMagazinSpeicher() {
+        return new Promise((resolve, reject) => {
+            const request = indexedDB.open('hasa-galaxymag', 1);
+            request.onupgradeneeded = () => request.result.createObjectStore('ausgaben', { keyPath: 'datei' });
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+            request.onblocked = () => reject(new Error('Der GalaxyMag-Speicher ist gerade belegt.'));
+        });
+    }
+
+    function leseHasaMagazinSpeicher(db, abfrage) {
+        return new Promise((resolve, reject) => {
+            const request = abfrage(db.transaction('ausgaben').objectStore('ausgaben'));
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    function speichereHasaMagazinAusgaben(db, ausgaben) {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction('ausgaben', 'readwrite');
+            const store = tx.objectStore('ausgaben');
+            let neu = 0;
+            tx.oncomplete = () => resolve(neu);
+            tx.onabort = () => reject(tx.error || new Error('Das Speichern wurde abgebrochen.'));
+            for (const ausgabe of ausgaben) {
+                const request = store.add(ausgabe);
+                request.onsuccess = () => neu++;
+                request.onerror = event => {
+                    // Bereits gespeicherte Originale behalten, auch bei einem erneuten Import.
+                    if (request.error.name === 'ConstraintError') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }
+                };
+            }
+        });
+    }
+
+    async function leseHasaMagazinImport(datei) {
+        if (HASA_MAGAZIN_DATEI.test(datei.name)) {
+            const xml = dekodiereHasaMagazin(await datei.arrayBuffer());
+            leseHasaMagazinArtikel(xml);
+            return [{ datei: datei.name, xml }];
+        }
+        if (!/\.zip$/i.test(datei.name)) throw new Error('Bitte ein Jahres-ZIP oder eine GalaxyMag-Original-XML auswählen.');
+        const archiv = leseHasaMagazinArchiv(await datei.arrayBuffer());
+        if (!archiv.ausgaben.size) throw new Error('Das ZIP enthält keine GalaxyMag-Ausgaben.');
+        const ausgaben = [];
+        for (const name of archiv.ausgaben.keys()) {
+            const xml = await entpackeHasaMagazinAusgabe(archiv, name);
+            leseHasaMagazinArtikel(xml);
+            ausgaben.push({ datei: name, xml });
+        }
+        return ausgaben;
+    }
+
     function hasaMagazinDatum(datei) {
         const [, jahr, monat, tag] = datei.match(HASA_MAGAZIN_DATEI);
         return jahr + '-' + monat + '-' + tag;
@@ -7991,21 +8048,40 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
                     <input id="haa-magazin-datum" type="date" required>
                     <button type="submit">Ausgabe laden</button>
                 </form>
+                <div>
+                    <button type="button" data-mag-import>Archiv importieren</button>
+                    <input type="file" data-mag-dateien accept=".zip,.xml" multiple hidden>
+                    <span data-mag-import-status role="status"></span>
+                </div>
                 <p data-mag-status role="status"></p>
             </header>
             <div data-mag-ausgabe tabindex="0" aria-label="Artikel der Ausgabe"></div>`;
         const status = dialog.querySelector('[data-mag-status]');
         const inhalt = dialog.querySelector('[data-mag-ausgabe]');
-        const datum = dialog.querySelector('input');
+        const datum = dialog.querySelector('#haa-magazin-datum');
         const jahrwahl = dialog.querySelector('#haa-magazin-jahr');
         const auswahl = dialog.querySelector('#haa-magazin-auswahl');
         const aelter = dialog.querySelector('[data-mag-aelter]');
         const neuer = dialog.querySelector('[data-mag-neuer]');
         const archive = new Map();
         const archivDateien = new Map();
+        const lokal = new Set();
+        const speicher = oeffneHasaMagazinSpeicher().catch(() => null);
+        const importKnopf = dialog.querySelector('[data-mag-import]');
+        const importDateien = dialog.querySelector('[data-mag-dateien]');
+        const importStatus = dialog.querySelector('[data-mag-import-status]');
+        const lokalerStart = speicher.then(async db => {
+            if (db) {
+                const namen = await leseHasaMagazinSpeicher(db, store => store.getAllKeys());
+                for (const name of namen) lokal.add(name);
+                aktualisiereJahre();
+            }
+        }).catch(() => {});
+        let indexArbeit;
         let direkt = [];
         let jahre = [];
         let ausgabe = null;
+        let sichtbareAusgaben = [];
         let anfrage = 0;
 
         function ausgabetitel(datei) {
@@ -8013,7 +8089,25 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
             return tag + ', ' + datei.slice(14, 16) + ':' + datei.slice(16, 18);
         }
 
-        async function ladeIndex() {
+        function aktualisiereJahre() {
+            jahre = [...new Set([...archivDateien.keys(), ...direkt.map(name => name.slice(6, 10)),
+                ...Array.from(lokal, name => name.slice(6, 10))])].sort().reverse();
+            jahrwahl.replaceChildren(...jahre.map(jahr => new Option(jahr, jahr)));
+            if (ausgabe) jahrwahl.value = ausgabe.jahr;
+            jahrwahl.disabled = !jahre.length;
+        }
+
+        function ladeIndex() {
+            if (!indexArbeit) {
+                indexArbeit = aktualisiereIndex().catch(fehler => {
+                    indexArbeit = null;
+                    throw fehler;
+                });
+            }
+            return indexArbeit;
+        }
+
+        async function aktualisiereIndex() {
             const html = await ladeHasaMagazinDatei('index.php');
             const doc = new DOMParser().parseFromString(html, 'text/html');
             const links = Array.from(doc.querySelectorAll('a[href]'), link => link.getAttribute('href'));
@@ -8022,9 +8116,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
                 const match = link.match(/^archiv\/year_(\d{4})\.zip$/);
                 if (match) archivDateien.set(match[1], link);
             }
-            jahre = [...new Set([...archivDateien.keys(), ...direkt.map(name => name.slice(6, 10))])].sort().reverse();
-            jahrwahl.replaceChildren(...jahre.map(jahr => new Option(jahr, jahr)));
-            jahrwahl.disabled = !jahre.length;
+            aktualisiereJahre();
         }
 
         async function ladeArchiv(jahr) {
@@ -8041,10 +8133,14 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
             return archive.get(jahr);
         }
 
-        async function katalog(jahr) {
-            const archiv = await ladeArchiv(jahr);
+        async function katalog(jahr, archivNachladen = true) {
             const live = direkt.filter(datei => datei.slice(6, 10) === jahr);
-            return [...new Set([...live, ...(archiv?.ausgaben.keys() || [])])].sort().reverse()
+            const gespeichert = Array.from(lokal).filter(datei => datei.slice(6, 10) === jahr);
+            const archiv = archivNachladen ? await ladeArchiv(jahr).catch(fehler => {
+                if (!live.length && !gespeichert.length) throw fehler;
+                return null;
+            }) : null;
+            return [...new Set([...gespeichert, ...live, ...(archiv?.ausgaben.keys() || [])])].sort().reverse()
                 .map(datei => ({ datei, jahr, archiv: live.includes(datei) ? null : archiv }));
         }
 
@@ -8052,7 +8148,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
             const richtungPasst = eintrag => richtung < 0 ? eintrag.datei < aktuell.datei : eintrag.datei > aktuell.datei;
             const beginn = jahre.indexOf(aktuell.jahr);
             for (let i = beginn; i >= 0 && i < jahre.length; i -= richtung) {
-                const liste = await katalog(jahre[i]);
+                const liste = await katalog(jahre[i]).catch(() => []);
                 if (richtung > 0) liste.reverse();
                 const treffer = liste.find(richtungPasst);
                 if (treffer) return treffer;
@@ -8061,10 +8157,23 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         }
 
         async function artikelZu(eintrag) {
+            const db = await speicher;
+            if (db && lokal.has(eintrag.datei)) {
+                const kopie = await leseHasaMagazinSpeicher(db, store => store.get(eintrag.datei)).catch(() => null);
+                if (kopie) {
+                    eintrag.lokal = true;
+                    return leseHasaMagazinArtikel(kopie.xml);
+                }
+            }
             const xml = eintrag.archiv
                 ? await entpackeHasaMagazinAusgabe(eintrag.archiv, eintrag.datei)
                 : await ladeHasaMagazinDatei(eintrag.datei);
-            return leseHasaMagazinArtikel(xml);
+            const artikel = leseHasaMagazinArtikel(xml);
+            if (db) {
+                speichereHasaMagazinAusgaben(db, [{ datei: eintrag.datei, xml }])
+                    .then(() => lokal.add(eintrag.datei)).catch(() => {});
+            }
+            return artikel;
         }
 
         async function anzeigen(ermittleAusgabe, letzteMitArtikeln = false) {
@@ -8091,8 +8200,11 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
                 datum.value = hasaMagazinDatum(eintrag.datei);
                 jahrwahl.value = eintrag.jahr;
                 aelter.disabled = false;
-                neuer.disabled = eintrag.datei === direkt[0];
+                const neuesteBekannte = [...direkt, ...lokal].sort().pop();
+                neuer.disabled = Boolean(neuesteBekannte && eintrag.datei === neuesteBekannte
+                    && eintrag.jahr === jahre[0] && !archivDateien.has(eintrag.jahr));
                 status.textContent = 'Ausgabe vom ' + ausgabetitel(eintrag.datei) + ' · ' + (artikel.length || 'keine') + ' Artikel';
+                if (eintrag.lokal) status.textContent += ' · gespeicherte Kopie';
                 inhalt.replaceChildren(...artikel.map(zeigeHasaMagazinArtikel));
                 inhalt.scrollTop = 0;
                 if (!artikel.length && !letzteMitArtikeln) {
@@ -8104,10 +8216,11 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
                 if (!artikel.length && letzteMitArtikeln) status.textContent += ' · keine frühere Ausgabe mit Artikeln gefunden';
                 // Die aktuelle Ausgabe bleibt lesbar, während die Auswahlliste des Jahres lädt.
                 auswahl.disabled = true;
-                const liste = await katalog(eintrag.jahr).catch(() => direkt
-                    .filter(datei => datei.slice(6, 10) === eintrag.jahr).map(datei => ({ datei })));
+                const liste = await katalog(eintrag.jahr, !eintrag.lokal)
+                    .catch(() => katalog(eintrag.jahr, false));
                 if (auftrag !== anfrage) return;
                 if (!liste.some(item => item.datei === eintrag.datei)) liste.unshift(eintrag);
+                sichtbareAusgaben = liste;
                 auswahl.replaceChildren(...liste.map(item => new Option(ausgabetitel(item.datei), item.datei)));
                 auswahl.value = eintrag.datei;
                 auswahl.disabled = false;
@@ -8120,24 +8233,63 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
 
         function neuesteAusgabe() {
             return anzeigen(async () => {
-                if (!jahre.length) await ladeIndex();
-                if (!direkt.length) throw new Error('Im GalaxyMag-Index wurde keine aktuelle Ausgabe gefunden.');
-                return { datei: direkt[0], jahr: direkt[0].slice(6, 10) };
+                await lokalerStart;
+                await ladeIndex().catch(fehler => {
+                    if (!lokal.size) throw fehler;
+                });
+                const datei = [...direkt, ...lokal].sort().pop();
+                if (!datei) throw new Error('Im GalaxyMag-Index wurde keine aktuelle Ausgabe gefunden.');
+                return { datei, jahr: datei.slice(6, 10) };
             });
         }
 
+        importKnopf.onclick = () => importDateien.click();
+        importDateien.onchange = async () => {
+            const dateien = Array.from(importDateien.files);
+            importDateien.value = '';
+            if (!dateien.length) return;
+            importKnopf.disabled = true;
+            importStatus.textContent = 'Archiv wird geprüft und gespeichert …';
+            let neu = 0;
+            let letzteDatei;
+            const fehler = [];
+            const db = await speicher;
+            if (db) {
+                await lokalerStart;
+                for (const datei of dateien) {
+                    try {
+                        const ausgaben = await leseHasaMagazinImport(datei);
+                        neu += await speichereHasaMagazinAusgaben(db, ausgaben);
+                        for (const ausgabe of ausgaben) {
+                            lokal.add(ausgabe.datei);
+                            if (!letzteDatei || letzteDatei < ausgabe.datei) letzteDatei = ausgabe.datei;
+                        }
+                    } catch (problem) {
+                        fehler.push(datei.name + ' – ' + problem.message);
+                    }
+                }
+            } else {
+                fehler.push('Der Browserspeicher für GalaxyMag ist nicht verfügbar.');
+            }
+            aktualisiereJahre();
+            importKnopf.disabled = false;
+            const ergebnis = letzteDatei ? [neu ? neu + ' Ausgaben übernommen.' : 'Diese Ausgaben sind bereits gespeichert.'] : [];
+            importStatus.textContent = [...ergebnis, ...fehler].join(' ');
+            if (letzteDatei && dialog.open) {
+                anzeigen(() => ({ datei: letzteDatei, jahr: letzteDatei.slice(6, 10) }));
+            }
+        };
         dialog.querySelector('[data-mag-schliessen]').onclick = () => dialog.close();
         dialog.querySelector('[data-mag-neueste]').onclick = neuesteAusgabe;
         aelter.onclick = () => anzeigen(() => nachbar(ausgabe, -1));
         neuer.onclick = () => anzeigen(() => nachbar(ausgabe, 1));
         jahrwahl.onchange = () => {
             const jahr = jahrwahl.value;
-            anzeigen(async () => (await katalog(jahr))[0]);
+            anzeigen(async () => (await katalog(jahr, false))[0] || (await katalog(jahr))[0]);
         };
         auswahl.onchange = () => {
-            const jahr = ausgabe.jahr;
             const datei = auswahl.value;
-            anzeigen(async () => (await katalog(jahr)).find(item => item.datei === datei));
+            anzeigen(() => sichtbareAusgaben.find(item => item.datei === datei));
         };
         dialog.querySelector('form').onsubmit = event => {
             event.preventDefault();
@@ -8145,11 +8297,15 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
             if (!/^\d{4}-\d{2}-\d{2}$/.test(tag)) return;
             const jahr = tag.slice(0, 4);
             anzeigen(async () => {
-                if (!jahre.length) await ladeIndex();
+                await lokalerStart;
+                const gespeichert = Array.from(lokal).filter(datei => hasaMagazinDatum(datei) === tag).sort().pop();
+                if (gespeichert) return { datei: gespeichert, jahr };
+                await ladeIndex().catch(() => {});
                 const live = direkt.find(datei => hasaMagazinDatum(datei) === tag);
                 if (live) return { datei: live, jahr };
                 for (const paket of [jahr, String(Number(jahr) + 1)]) {
-                    const eintrag = (await katalog(paket)).find(item => hasaMagazinDatum(item.datei) === tag);
+                    const liste = await katalog(paket).catch(() => []);
+                    const eintrag = liste.find(item => hasaMagazinDatum(item.datei) === tag);
                     if (eintrag) return eintrag;
                 }
                 return { datei: 'index_' + tag.replaceAll('-', '') + '1900.xml', jahr };
