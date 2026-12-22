@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.7
+// @version      1.4.0-alpha.8
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -60,7 +60,7 @@
 ==========================================================
  HASA – Horizon Ascension Assistant
 
- Version : 1.4.0 Alpha 7
+ Version : 1.4.0 Alpha 8
  Status  : Anmeldestatus, Tages-Sitzung und vorhandene Spielassistenten
  Build   : 2026-10-19
 
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 7';
+    const HASA_VERSION = '1.4.0 Alpha 8';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -2150,20 +2150,41 @@
         lampe.setAttribute('aria-label', lampe.title);
     }
 
+    function findeHasaExdrLampenplatz() {
+        const tabelle = document.querySelector('table.OrbitTable');
+        for (const zeile of tabelle?.rows || []) {
+            const zellen = Array.from(zeile.cells);
+            const planet = zellen.find(zelle => zelle.textContent.trim() === 'Planet');
+            if (!planet || (zellen[0].textContent.trim() !== '?'
+                && !zellen.some(zelle => zelle.textContent.trim() === 'Herrscher'))) continue;
+            const symbol = planet.previousElementSibling;
+            if (symbol && !symbol.textContent.trim()
+                && !symbol.querySelector('a, button, input, select, img, svg, [role="button"]')) {
+                return { element: symbol, zentriert: true };
+            }
+            return { element: planet, zentriert: false };
+        }
+        // Andere Skins können die Spaltenüberschriften anders beschriften.
+        return { element: document.querySelector('.GalaxyContainerHeadText'), zentriert: false };
+    }
+
     function aktualisiereHasaExdrAnsicht(scan) {
         const info = leseHasaExdrSystem(scan);
-        const kopf = scan.state === 'visible' ? document.querySelector('.GalaxyContainerHeadText') : null;
         if (info) speichereHasaExdrSichtung(scan, info);
         else HAA_EXDR_SICHTUNG = { id: null, element: null, zeit: Date.now() };
 
-        let lampe = document.querySelector('.GalaxyContainerHeadText .haa-exdr-lampe');
-        if (kopf && info?.ankunft) {
-            if (!lampe || lampe.parentElement !== kopf) {
+        let lampe = document.getElementById('haa-exdr-galaxielampe');
+        if (scan.state === 'visible' && info?.ankunft) {
+            const { element, zentriert } = findeHasaExdrLampenplatz();
+            if (element && lampe?.parentElement !== element) {
                 lampe?.remove();
                 lampe = baueHasaExdrLampe(info.beleuchtet);
-                kopf.prepend(lampe);
-            } else if (lampe.dataset.hell !== String(info.beleuchtet)) {
-                setzeHasaExdrLampe(lampe, info.beleuchtet);
+                lampe.id = 'haa-exdr-galaxielampe';
+                element.prepend(lampe);
+            }
+            if (lampe) {
+                lampe.toggleAttribute('data-zentriert', zentriert);
+                if (lampe.dataset.hell !== String(info.beleuchtet)) setzeHasaExdrLampe(lampe, info.beleuchtet);
             }
         } else {
             lampe?.remove();
@@ -2383,9 +2404,11 @@
         // Pseudoelemente halten die ausgelesenen System- und Planetennamen unverändert.
         stil.textContent = 'table.OrbitTable [data-hasa-prdr]::after,#haa-prdr-scanner-tabelle [data-hasa-prdr]::after,#haa-exdr-archiv [data-hasa-prdr]::after'
             + '{content:attr(data-hasa-prdr);display:inline-block;margin-left:.35em;color:#e3c88e;font-size:.78em;white-space:nowrap}'
-            + '.haa-exdr-lampe{display:inline-block;width:.61em;height:.61em;margin:0 .5em .06em .1em;'
-            + 'vertical-align:baseline;border:1px solid #aeb8c4;border-radius:50%;background:transparent}'
-            + '.haa-exdr-lampe[data-hell="true"]{border-color:#b7f5a9;background:#9be585;box-shadow:0 0 .36em #80ce70}'
+            + '.haa-exdr-lampe{display:inline-block;box-sizing:border-box;width:.82em;height:.82em;margin:0 .5em 0 .12em;'
+            + 'vertical-align:middle;border:2px solid #e0e6ee;border-radius:50%;background:#344150;box-shadow:0 0 0 1px #243143}'
+            + '.haa-exdr-lampe[data-hell="true"]{border:1px solid #18291b;background:#92fa55;box-shadow:0 0 0 1px #c5fdb0}'
+            + '.OrbitTable :is(td,th):has(>#haa-exdr-galaxielampe[data-zentriert]){text-align:center}'
+            + '#haa-exdr-galaxielampe[data-zentriert]{margin:0}'
             + '.haa-exdr-archiv{max-width:42rem;margin:.5em 0;padding:.6em;border:1px solid #687386;background:#292d35;color:#c6cbd3}'
             + '.haa-exdr-archiv p{margin:.25em 0 .5em}.haa-exdr-archiv table{font-size:.92em}';
         document.head.appendChild(stil);
