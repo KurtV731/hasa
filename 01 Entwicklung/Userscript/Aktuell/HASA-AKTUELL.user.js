@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.8
+// @version      1.4.0-alpha.9
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -60,7 +60,7 @@
 ==========================================================
  HASA – Horizon Ascension Assistant
 
- Version : 1.4.0 Alpha 8
+ Version : 1.4.0 Alpha 9
  Status  : Anmeldestatus, Tages-Sitzung und vorhandene Spielassistenten
  Build   : 2026-10-19
 
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 8';
+    const HASA_VERSION = '1.4.0 Alpha 9';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -2403,7 +2403,7 @@
         stil.id = 'haa-prdr-symbole-stil';
         // Pseudoelemente halten die ausgelesenen System- und Planetennamen unverändert.
         stil.textContent = 'table.OrbitTable [data-hasa-prdr]::after,#haa-prdr-scanner-tabelle [data-hasa-prdr]::after,#haa-exdr-archiv [data-hasa-prdr]::after'
-            + '{content:attr(data-hasa-prdr);display:inline-block;margin-left:.35em;color:#e3c88e;font-size:.78em;white-space:nowrap}'
+            + '{content:attr(data-hasa-prdr);display:inline-block;margin-left:.35em;color:#e3c88e;font-size:.78em;font-weight:600;white-space:nowrap}'
             + '.haa-exdr-lampe{display:inline-block;box-sizing:border-box;width:.82em;height:.82em;margin:0 .5em 0 .12em;'
             + 'vertical-align:middle;border:2px solid #e0e6ee;border-radius:50%;background:#344150;box-shadow:0 0 0 1px #243143}'
             + '.haa-exdr-lampe[data-hell="true"]{border:1px solid #18291b;background:#92fa55;box-shadow:0 0 0 1px #c5fdb0}'

@@ -59,11 +59,12 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
   .comparison th,.comparison td { padding:5px 4px; overflow-wrap:anywhere; vertical-align:top; font-weight:400; }
   .comparison th:first-child { position:sticky; left:0; background:#1f2937; z-index:1; width:var(--label-width); color:#bfdbfe; font-weight:500; }
   .comparison thead th { background:#172033; } .comparison thead th:first-child { z-index:2; }
-  .planet-orbit { display:block; font-size:16px; font-weight:700; }
-  .planet-name { display:block; clear:both; margin-top:2px; }
+  .planet-heading { display:grid; grid-template-columns:minmax(0,1fr) max-content minmax(0,1fr); align-items:center; min-height:24px; }
+  .planet-orbit { grid-area:1 / 1; font-size:16px; font-weight:700; }
+  .planet-name { display:block; margin-top:2px; }
   .comparison .date-row td { white-space:pre-line; font-size:12.5px; color:#cbd5e1; }
   .comparison .resource-row td { font-weight:600; font-variant-numeric:tabular-nums; }
-  .scan { float:right; background:#facc15; color:#111827; font:12px/1.3 Arial,sans-serif; padding:2px 3px; margin:0 0 2px 2px; min-width:26px; min-height:24px; }
+  .scan { grid-area:1 / 2; background:#facc15; color:#111827; font:12px/1.3 Arial,sans-serif; padding:2px 3px; min-width:26px; min-height:24px; }
   .report { margin:.6rem 0; padding:.7rem; background:#111827; border-radius:.4rem; }
   .report label { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; font-weight:600; }
   input[type=checkbox] { width:1.2rem; height:1.2rem; accent-color:#60a5fa; }
@@ -188,6 +189,12 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
     if (className) node.className = className;
     return node;
   }
+  function probeLabel(report, fallback = 'Typ unbekannt') {
+    const code = String(report.probe_type_code || '').trim();
+    const name = String(report.probe_type_name || '').trim();
+    if (code.toUpperCase() === 'PRDR' || (!code && /^Prospekt(?:ion|ierung)ssonden?$/i.test(name))) return 'PRDR';
+    return name || code || fallback;
+  }
   function metricsTable(values) {
     const table = element('table');
     const head = table.createTHead().insertRow();
@@ -245,7 +252,7 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
         const label = element('label');
         const checkbox = element('input'); checkbox.type = 'checkbox';
         checkbox.addEventListener('change', () => { checkbox.checked ? selected.add(index) : selected.delete(index); updateAverage(); });
-        label.append(checkbox, element('span', `${report.observed_at} UTC · ${report.probe_count ?? '?'} ${report.probe_type_name || report.probe_type_code || 'Sonden'}`));
+        label.append(checkbox, element('span', `${report.observed_at} UTC · ${report.probe_count ?? '?'} ${probeLabel(report, 'Sonden')}`));
         card.append(label, metricsTable(report.measurements || []));
         container.append(card);
       });
@@ -291,6 +298,9 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
     const reportPanels = new Map();
     for (const planet of item.planets || []) {
       const th = element('th'); th.scope = 'col';
+      const heading = element('div', undefined, 'planet-heading');
+      heading.append(element('strong', String(planet.orbit), 'planet-orbit'));
+      th.append(heading);
       if (Number(planet.report_count) > 0) {
         const button = element('button', `★${planet.report_count}`, 'scan'); button.type = 'button';
         button.setAttribute('aria-label', `${planet.report_count} Sondenberichte für ${planet.name || 'Bahn ' + planet.orbit} öffnen`);
@@ -317,10 +327,9 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
             panel.loading = false;
           }
         });
-        th.append(button);
+        heading.append(button);
       }
       th.title = `${item.galaxy}:${item.system}:${planet.orbit} · ${planet.name || 'Unbenannt'}`;
-      th.append(element('strong', String(planet.orbit), 'planet-orbit'));
       if (!isStandardPlanetName(item, planet)) th.append(element('span', planet.name || 'Unbenannt', 'planet-name'));
       header.append(th);
     }
@@ -341,7 +350,7 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
     }
     for (const [label, field] of [['Typ','type'],['Spieler','ruler'],['Allianz','alliance'],['Status','status']]) compareRow(label, p => p[field]);
     compareRow('Sondenbericht (UTC)', p => p.latest_scan?.observed_at, 'date-row');
-    compareRow('Sonden', p => p.latest_scan ? `${p.latest_scan.probe_count ?? '?'} · ${p.latest_scan.probe_type_name || p.latest_scan.probe_type_code || 'Typ unbekannt'}` : null);
+    compareRow('Sonden', p => p.latest_scan ? `${p.latest_scan.probe_count ?? '?'} · ${probeLabel(p.latest_scan)}` : null);
     const metricNames = new Set((item.planets || []).flatMap(p => (p.latest_scan?.measurements || []).map(m => m.metric_name)));
     for (const name of [...metricNames].sort((a,b) => a.localeCompare(b,'de'))) {
       compareRow(name + ' (%)', p => {
