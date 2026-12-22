@@ -6457,9 +6457,14 @@ return box;
         return Math.max(0, basisSekunden - vergangen);
     }
 
+    function istForschungsauftrag(info) {
+        const forschung = /^(forschung|research)$/i;
+        return forschung.test(info?.typ || '') || forschung.test(info?.bereich || '');
+    }
+
     function ladeBauUeberwachung() {
         const daten = laden(STORAGE_BAUUEBERWACHUNG, null);
-        if (!daten || typeof daten !== 'object' || Array.isArray(daten)) {
+        if (!daten || typeof daten !== 'object' || Array.isArray(daten) || istForschungsauftrag(daten)) {
             return null;
         }
 
@@ -6475,8 +6480,7 @@ return box;
         const planetNichtErkannt = !gespeicherterPlanet
             || /^planet nicht erkannt$/i.test(gespeicherterPlanet)
             || /^aktueller planet$/i.test(gespeicherterPlanet);
-        const istForschung = String(daten.typ || '').toLowerCase() === 'forschung';
-        const reparierterPlanet = !istForschung && planetNichtErkannt && !/^planet nicht erkannt$/i.test(aktuellerPlanet)
+        const reparierterPlanet = planetNichtErkannt && !/^planet nicht erkannt$/i.test(aktuellerPlanet)
             ? aktuellerPlanet
             : (gespeicherterPlanet || 'Planet nicht erkannt');
 
@@ -6513,7 +6517,7 @@ return box;
     }
 
     function speichereBauUeberwachung(info) {
-        if (!info) {
+        if (!info || istForschungsauftrag(info)) {
             return null;
         }
 
@@ -6560,7 +6564,7 @@ return box;
     }
 
     function bauInfoPasstZuUeberwachung(info, ziel) {
-        if (!info || !ziel) {
+        if (!info || !ziel || istForschungsauftrag(info) || istForschungsauftrag(ziel)) {
             return false;
         }
 
@@ -6573,12 +6577,7 @@ return box;
             return false;
         }
 
-        const istForschung = String(info.typ || ziel.typ || '').toLowerCase() === 'forschung';
-
-        // Forschung gilt reichsweit. Der Planet entscheidet deshalb nicht,
-        // ob ein gespeicherter Forschungsauftrag zum sichtbaren Auftrag passt.
-        if (!istForschung
-                && planetA && planetB
+        if (planetA && planetB
                 && planetA !== 'planet nicht erkannt'
                 && planetB !== 'planet nicht erkannt'
                 && planetA !== planetB) {
@@ -7623,7 +7622,7 @@ return box;
 
     function setzeKreisAnTitel(kandidat, ziel) {
         const titelEl = kandidat && kandidat.titelEl;
-        if (!titelEl || !titelEl.parentNode) return;
+        if (!titelEl || !titelEl.parentNode || istForschungsauftrag(kandidat.info)) return;
 
         const markiert = ziel && bauInfoPasstZuUeberwachung(kandidat.info, ziel);
 
@@ -7631,12 +7630,9 @@ return box;
         btn.className = 'haa-watch-circle';
         btn.type = 'button';
         btn.textContent = markiert ? '◉' : '○';
-        const istForschung = String(kandidat.info.typ || '').toLowerCase() === 'forschung';
         btn.title = markiert
             ? 'Überwachung beenden: ' + kandidat.info.name
-            : (istForschung
-                ? 'Diese Forschung überwachen: ' + kandidat.info.name
-                : 'Diesen Bau überwachen: ' + kandidat.info.name + ' auf ' + kandidat.info.planet);
+            : 'Diesen Bau überwachen: ' + kandidat.info.name + ' auf ' + kandidat.info.planet;
 
         btn.style.display = 'inline-flex';
         btn.style.alignItems = 'center';
@@ -7752,7 +7748,6 @@ return box;
         };
 
         speichern(STORAGE_FORSCHUNGSUEBERWACHUNG, ziel);
-        setBaualarmAn(true);
         return ziel;
     }
 
@@ -7765,10 +7760,13 @@ return box;
     }
 
     function migriereAlteForschungsUeberwachung() {
-        const alt = ladeBauUeberwachung();
-        if (!alt || String(alt.typ || '').toLowerCase() !== 'forschung') return;
-        speichereForschungsUeberwachung(alt);
-        speichern(STORAGE_BAUUEBERWACHUNG, null);
+        const alt = laden(STORAGE_BAUUEBERWACHUNG, null);
+        if (!istForschungsauftrag(alt)) return;
+        const sekunden = berechneGespeicherteRestsekunden(alt);
+        if (!ladeForschungsUeberwachung() && alt.status === 'laeuft' && sekunden > 0) {
+            speichereForschungsUeberwachung({ ...alt, sekunden });
+        }
+        beendeBauUeberwachung();
     }
 
     function findeLaufendeForschungAusSeite() {
