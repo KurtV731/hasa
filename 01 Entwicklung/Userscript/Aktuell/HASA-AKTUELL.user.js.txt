@@ -2556,16 +2556,19 @@
         HAA_GALASCAN_TIMER = setInterval(function(){planeHasaHintergrundarbeit('galaxie-scan',pruefeSichtbaresGalaxiesystem);}, 35000);
     }
 
+    function hasaAnmeldeProblemText() {
+        if (HAA_SERVER_AUTH.error) return 'Anmeldestatus nicht erreichbar: ' + HAA_SERVER_AUTH.error;
+        if (HAA_SERVER_AUTH.passwordChangeRequired) return 'Bitte den ersten Passwortwechsel auf der HASA-Webseite abschließen.';
+        if (HAA_SERVER_AUTH.checkedAt && !HAA_SERVER_AUTH.authenticated) {
+            return 'Keine HASA-Sitzung im Spiel erkannt. Wenn die HASA-Webseite bereits angemeldet ist: gleichen Browser und dasselbe Profil verwenden; Cookiezugriff von Tampermonkey prüfen. Der API-Schlüssel ersetzt die Anmeldung nicht.';
+        }
+        return '';
+    }
+
     async function pruefeHasaAnmeldungNachRueckkehr(manuell) {
         if (!manuell && !istHasaFuerSitzungAktiv()) return;
         await aktualisiereHasaServerAnmeldung(true);
-        HAA_ANMELDEHINWEIS = HAA_SERVER_AUTH.error
-            ? 'Anmeldestatus nicht erreichbar: ' + HAA_SERVER_AUTH.error
-            : HAA_SERVER_AUTH.passwordChangeRequired
-                ? 'Bitte den ersten Passwortwechsel auf der HASA-Webseite abschließen.'
-                : HAA_SERVER_AUTH.authenticated
-                    ? 'Angemeldet als ' + HAA_SERVER_AUTH.playerName + '.'
-                    : 'Keine HASA-Sitzung im Spiel erkannt. Wenn die HASA-Webseite bereits angemeldet ist: gleichen Browser und dasselbe Profil verwenden; Cookiezugriff von Tampermonkey prüfen. Der API-Schlüssel ersetzt die Anmeldung nicht.';
+        HAA_ANMELDEHINWEIS = '';
         if (hasaServerSchreibbereit()) {
             verarbeiteGalascannerWarteschlange();
             verarbeitePrdrUebertragung();
@@ -2603,13 +2606,16 @@
         HAA_AUTH_TIMER = setInterval(async function () {
             const vorher = HAA_SERVER_AUTH.authenticated;
             const vorherBenutzeradmin = HAA_SERVER_AUTH.isUserAdmin;
+            const vorherigesProblem = hasaAnmeldeProblemText();
             await aktualisiereHasaServerAnmeldung(true);
             if (HAA_SERVER_AUTH.authenticated) {
+                HAA_ANMELDEHINWEIS = '';
                 verarbeiteGalascannerWarteschlange();
                 verarbeitePrdrUebertragung();
             }
             if (vorher !== HAA_SERVER_AUTH.authenticated
-                    || vorherBenutzeradmin !== HAA_SERVER_AUTH.isUserAdmin) baueBox();
+                    || vorherBenutzeradmin !== HAA_SERVER_AUTH.isUserAdmin
+                    || vorherigesProblem !== hasaAnmeldeProblemText()) baueBox();
         }, 30000);
     }
 
@@ -2706,11 +2712,9 @@
         } else if (HAA_SERVER_AUTH.passwordChangeRequired) {
             transferTitel = 'Bitte zuerst das HASA-Startpasswort ändern';
         } else if (HAA_SERVER_AUTH.authenticated && !galascannerApiSchluessel(false)) {
-            transferTitel = 'Angemeldet als ' + HAA_SERVER_AUTH.playerName
-                + '; API-Schlüssel fehlt';
+            transferTitel = 'API-Schlüssel für die Übertragung fehlt';
         } else if (HAA_SERVER_AUTH.authenticated) {
-            transferTitel = 'Angemeldet als ' + HAA_SERVER_AUTH.playerName
-                + '; automatische Runde-8-Übertragung bereit';
+            transferTitel = 'Automatische Runde-8-Übertragung bereit';
         }
         if (istPrdrUebertragungAktiv()) {
             transferFarbe = HAA_PRDR_STATUS && !HAA_PRDR_STATUS.ok ? '#FF7777' : '#7CFF7C';
@@ -2763,7 +2767,8 @@
         html+='<div id="haa-abfall-warnung" role="status"'+(wasteWarning?'':' hidden')+' style="font-size:12px;white-space:normal;margin:4px 0 8px;padding:8px;border:2px solid #ef4444;border-radius:4px;color:#fecaca;">'+wasteWarning+'</div>';
         const videoErinnerung=baueHasaVideoErinnerungHtml();
         html+='<div id="haa-video-erinnerung" role="status"'+(videoErinnerung?'':' hidden')+' style="font-size:12px;white-space:normal;overflow-wrap:anywhere;margin:4px 0 8px;padding:6px;border:1px solid #94752d;border-radius:4px;color:#ffdc85;">'+videoErinnerung+'</div>';
-        if (HAA_ANMELDEHINWEIS) html += '<div id="haa-anmeldehinweis" role="status" style="font-size:11px;white-space:normal;margin:3px 0 6px;">' + esc(HAA_ANMELDEHINWEIS) + '</div>';
+        const anmeldehinweis = HAA_ANMELDEHINWEIS || hasaAnmeldeProblemText();
+        if (anmeldehinweis) html += '<div id="haa-anmeldehinweis" role="status" style="font-size:11px;white-space:normal;margin:3px 0 6px;">' + esc(anmeldehinweis) + '</div>';
 
         return html;
     }
@@ -3163,6 +3168,16 @@
         if (HAA_INDEXEDDB_STATUS.zustand === 'fehler') return 'nicht verfügbar · bisheriger Speicher bleibt aktiv';
         if (HAA_INDEXEDDB_STATUS.zustand === 'startet') return 'wird vorbereitet';
         return HAA_INDEXEDDB_STATUS.text || 'wartet';
+    }
+
+    function baueHasaKopfStatuspunktHtml(scanStatus) {
+        const farbe = scanStatus.state === 'red' ? '#ff5a5a' : '#62d862';
+        const anmeldung = hasaAnmeldeProblemText()
+            || (HAA_SERVER_AUTH.authenticated ? 'Bei HASA angemeldet' : 'Anmeldestatus wird geprüft');
+        const text = esc([scanStatus.message, anmeldung].filter(Boolean).join(' · '));
+        return '<span role="img" aria-label="' + text + '" title="' + text + '" '
+            + 'style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + farbe
+            + ';box-shadow:0 0 4px ' + farbe + ';vertical-align:middle;cursor:help;"></span>';
     }
 
     function baueHasaStatusHtml() {
@@ -5921,8 +5936,7 @@ return box;
         html += '<div title="Letzter Statusscan: ' + esc(HAA_LETZTE_SCAN_DAUER_MS) + ' ms" ';
         html += 'style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:bold;font-size:16px;">';
         const scanStatus = laden(STORAGE_SEITENSCAN_STATUS, { state: 'green', message: 'bereit' });
-        const scanFarbe = scanStatus.state === 'red' ? '#ff5a5a' : '#62d862';
-        html += '<span>⭐ HASA ' + esc(HASA_VERSION) + ' <span title="' + esc(scanStatus.message || '') + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + scanFarbe + ';box-shadow:0 0 4px ' + scanFarbe + ';vertical-align:middle;"></span></span>';
+        html += '<span>⭐ HASA ' + esc(HASA_VERSION) + ' ' + baueHasaKopfStatuspunktHtml(scanStatus) + '</span>';
         html += '<div style="display:flex;gap:5px;">';
         html += '<button id="haa-hauptschalter-aus" type="button" title="HASA für diese Spielsitzung ausschalten" ';
         html += 'style="height:26px;font-weight:bold;cursor:pointer;">HASA aus</button>';
