@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.6
+// @version      1.4.0-alpha.7
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -60,7 +60,7 @@
 ==========================================================
  HASA – Horizon Ascension Assistant
 
- Version : 1.4.0 Alpha 6
+ Version : 1.4.0 Alpha 7
  Status  : Anmeldestatus, Tages-Sitzung und vorhandene Spielassistenten
  Build   : 2026-10-19
 
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 6';
+    const HASA_VERSION = '1.4.0 Alpha 7';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -247,6 +247,7 @@
     let galascannerSendet = false;
     let HAA_GALASCAN_TIMER = null;
     let HAA_EXDR_SICHTUNG = null;
+    let HAA_EXDR_REGISTER_BENUTZER = null;
     const HAA_EXDR_ARCHIV_ANFRAGEN = new Map();
     const galascannerWarteschlange = [];
     const galascannerVorgemerkt = new Set();
@@ -257,7 +258,7 @@
     const HAA_PRDR_URL_ZULETZT = new Map();
     let HAA_PRDR_STATUS = null;
     let HAA_PRDR_SENDET = false;
-    let HAA_PRDR_SYSTEM = null;
+    const HAA_PRDR_SYSTEME = new Map();
     let HAA_AUTH_TIMER = null;
     let HAA_AUTH_ABFRAGE = null;
     let HAA_ANMELDEFENSTER = null;
@@ -522,7 +523,10 @@
         const sender=ereignisOriginaltext(cells[1]).split('\n').map(line=>prdrNormalisiereText(line)).filter(Boolean)[0]||'';
         const researchNotice=/^Techn(?:ologischer|ischer|ologische|ische) Durchbr(?:uch|üche)$/i.test(subject)
             && sender==='Forschungszentrum' && Boolean(position);
-        return { subject: subject, position: position,
+        const exdrZiel = /^Neues System erforscht(?:!|$)/i.test(subject)
+            && /^Abt\.\s*Aufklärung$/i.test(sender)
+            ? hasaExdrZielAusText(ereignisOriginaltext(cells[2])) : null;
+        return { subject: subject, position: position, exdrZiel,
             positionName: name || null, reportedTimeText: zeitText,
             systemEvent: link.classList.contains('MessageReportEvent') || researchNotice || (sender==='Energiebehörde' && Boolean(position) && ['Atommüll wird gelagert','Atommüll in der Sonne entsorgt','Atommüll versteckt','Entsorgungsrakete abgestürzt'].includes(subject)) };
     }
@@ -670,6 +674,10 @@
         const ascensionVorher=pruefeAscension&&hasaAscensionFreigeschaltet();
         const ownerId = ereignisScannerBenutzer();
         if (!ownerId || !prdrNormalisiereText(text)) return false;
+        // Auch erneut gelesene Spielberichte können den persönlichen EXDR-Stand ergänzen.
+        if (meta.messageId && meta.exdrZiel && speichereHasaExdrAnkunft(ownerId, meta.exdrZiel, meta.reportedTimeText)) {
+            planePrdrPruefung();
+        }
         const typ = erkenneHasaEreignis(meta.subject || '') || erkenneHasaEreignis(text);
         if (!meta.messageId && !typ) return false;
         const identitaet = meta.messageId ? 'message:' + meta.messageId
@@ -719,7 +727,7 @@
         if (meta.systemEvent) eintrag.systemEvent = true;
         try {
             speichern(STORAGE_EREIGNIS_REGISTER, register);
-            uebernehmeHasaExdrAnkunft(eintrag);
+            if (!meta.exdrZiel && uebernehmeHasaExdrAnkunft(eintrag)) planePrdrPruefung();
             uebernehmeHasaAsfiEreignis(eintrag);
             hasaProductionEvent(eintrag);
             planeHasaEventSync();
@@ -752,10 +760,11 @@
             }).filter(Boolean)).size > 1) zeile = null;
             if (!zeile) zeile = link;
             if (link.closest('.MessageTableNavigation')) return;
-            registriereHasaEreignis(ereignisOriginaltext(zeile), Object.assign({}, ereignisZeilenMeta(link), {
+            const meta = ereignisZeilenMeta(link);
+            registriereHasaEreignis(ereignisOriginaltext(zeile), Object.assign({}, meta, {
                 messageId: adresse.messageId, kind: 'overview', sourceUrl: adresse.url
             }));
-            ladeHasaDurchbruchBericht(adresse,ereignisZeilenMeta(link));
+            ladeHasaDurchbruchBericht(adresse,meta);
         });
         // Kurze Einblendungen ohne Nachrichtenkennung bleiben als unsichere Sichtung erhalten.
         const kandidaten = [root].concat(Array.from(root.querySelectorAll('p,td,li,div')));
@@ -839,13 +848,19 @@
             } catch (_) { stoppeHasaVideoSchutz(doc); }
         }
         scanneHasaEreignisDokument(document, new Set());
+        const owner = ereignisScannerBenutzer();
+        const exdrNachlesen = owner && owner !== HAA_EXDR_REGISTER_BENUTZER;
+        HAA_EXDR_REGISTER_BENUTZER = owner;
+        let exdrErgaenzt = false;
         (laden(STORAGE_EREIGNIS_REGISTER, []) || []).forEach(function(e){
+            if (exdrNachlesen && uebernehmeHasaExdrAnkunft(e)) exdrErgaenzt = true;
             if(e && (hasaWaterSubjects().includes(e.subject) || e.subject==='Motivationsvideo verliert Wirkung' || e.subject==='Treibstoffvorkommen erschöpft'))hasaProductionEvent(e);
             if(e && e.subject==='Motivationsvideo abgespielt'){
                 const start=hasaMotivationStartzeit(e.reportedTimeText);
                 if(start!==null && start+3600000>Date.now())hasaProductionEvent(e);
             }
         });
+        if (exdrErgaenzt) planePrdrPruefung();
         aktualisiereHasaEreignisAnzeige();
         markiereHasaGespeicherteBerichte();
         maleHasaProduktion();
@@ -854,7 +869,6 @@
     function installiereHasaEreignisScanner() {
         if (HAA_EREIGNIS_TIMER) return;
         (laden(STORAGE_EREIGNIS_REGISTER, []) || []).forEach(function(e) {
-            uebernehmeHasaExdrAnkunft(e);
             uebernehmeHasaAsfiEreignis(e);
             if(e && (['Motivationsvideo abgespielt','Motivationsvideo verliert Wirkung'].includes(e.subject) || hasaWaterSubjects().includes(e.subject))) hasaProductionEvent(e);
         });
@@ -1993,26 +2007,61 @@
         return ['hasa_exdr_v1', HASA_RUNDE_SCHLUESSEL, owner, galaxy, system].join(':');
     }
 
+    function hasaExdrZielAusText(text) {
+        const fund = prdrNormalisiereText(text).match(/(?:Neues System erforscht!?|Sonde erreicht|Zielsystem)\s*([^()]{1,100}?)\s*\(\s*(\d+)\s*:\s*(\d+)\s*\)/i);
+        if (!fund) return null;
+        const galaxy = Number(fund[2]), system = Number(fund[3]);
+        return galaxy >= 1 && galaxy <= 255 && system <= 99999
+            ? { galaxy, system, name: fund[1].trim() } : null;
+    }
+
+    function hasaExdrZielindex(owner) {
+        return ['hasa_exdr_v1', HASA_RUNDE_SCHLUESSEL, owner, 'ziele'].join(':');
+    }
+
+    function speichereHasaExdrAnkunft(owner, ziel, zeittext) {
+        const spielzeit = prdrNormalisiereText(zeittext).match(/\b\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2}:\d{2}\b/);
+        const zeit = hasaMotivationStartzeit(spielzeit?.[0]);
+        if (zeit === null) return false;
+        const key = hasaExdrSpeicherbasis(owner, ziel.galaxy, ziel.system) + ':ankunft';
+        const neuer = zeit > (laden(key, null)?.zeit ?? -Infinity);
+        if (neuer) speichern(key, { zeit, name: ziel.name });
+        const indexKey = hasaExdrZielindex(owner);
+        const index = laden(indexKey, []);
+        const vorhanden = index.some(e => e.galaxy === ziel.galaxy && e.system === ziel.system);
+        if (!vorhanden) speichern(indexKey, [...index, { galaxy: ziel.galaxy, system: ziel.system }]);
+        return neuer || !vorhanden;
+    }
+
     function uebernehmeHasaExdrAnkunft(eintrag) {
         const owner = ereignisScannerBenutzer();
-        if (!owner || !eintrag?.messageId || String(eintrag.ownerId) !== owner || eintrag.round !== HASA_RUNDE
-            || !/^Neues System erforscht!/i.test(eintrag.subject || '')) return;
-        const zeit = hasaMotivationStartzeit(eintrag.reportedTimeText);
-        if (zeit === null) return;
-
+        if (!owner || !eintrag?.messageId || String(eintrag.ownerId) !== owner || eintrag.round !== HASA_RUNDE) return false;
+        const betitelterBericht = /^Neues System erforscht(?:!|$)/i.test(eintrag.subject || '');
         for (const sicht of eintrag.observations || []) {
-            const kopf = sicht.headerText || (sicht.kind === 'overview' ? sicht.rawText : '');
-            if (!/(?:^|\n)\s*Abt\.\s*Aufklärung(?=\s|$)/i.test(kopf)) continue;
-            const fund = String(sicht.rawText || '').match(/(?:Neues System erforscht!|Sonde erreicht)\s*([^()\n]{1,100}?)\s*\(\s*(\d+)\s*:\s*(\d+)\s*\)/i)
-                || String(kopf).match(/Neues System erforscht!\s*([^()\n]{1,100}?)\s*\(\s*(\d+)\s*:\s*(\d+)\s*\)/i);
-            if (!fund) continue;
-            const galaxy = Number(fund[2]), system = Number(fund[3]);
-            if (galaxy < 1 || galaxy > 255 || system > 99999) continue;
-            const key = hasaExdrSpeicherbasis(owner, galaxy, system) + ':ankunft';
-            if (zeit > (laden(key, null)?.zeit ?? -Infinity)) {
-                speichern(key, { zeit, name: fund[1].trim() });
-            }
-            return;
+            const kopf = prdrNormalisiereText(sicht.headerText || (sicht.kind === 'overview' ? sicht.rawText : ''));
+            if (!/\bAbt\.\s*Aufklärung\b/i.test(kopf) || (!betitelterBericht && !/Neues System erforscht!/i.test(kopf))) continue;
+            const ziel = hasaExdrZielAusText(kopf) || (sicht.kind === 'report' ? hasaExdrZielAusText(sicht.rawText) : null);
+            if (ziel && speichereHasaExdrAnkunft(owner, ziel, sicht.reportedTimeText || eintrag.reportedTimeText || kopf)) return true;
+        }
+        return false;
+    }
+
+    function aktualisiereHasaExdrZielliste() {
+        const liste = document.getElementById('haa-exdr-ziele');
+        if (!liste) return;
+        const owner = ereignisScannerBenutzer();
+        const inhalt = owner ? laden(hasaExdrZielindex(owner), []).slice()
+            .sort((a,b) => a.galaxy - b.galaxy || a.system - b.system).map(ziel => {
+                const info = leseHasaExdrSystem(ziel);
+                if (!info?.ankunft) return '';
+                const fehlt = info.blindSeit !== null && info.blindSeit >= info.ankunft.zeit;
+                return '<li>' + esc(ziel.galaxy + ':' + ziel.system + ' · ' + info.ankunft.name)
+                    + ' <span style="color:#b6bcc5;">– ' + (fehlt ? 'Sicht verloren' : 'Ankunft gemeldet') + '</span></li>';
+            }).join('') : '';
+        const html = inhalt || '<li>Keine eigenen EXDR-Meldungen erfasst.</li>';
+        if (liste.dataset.inhalt !== html) {
+            liste.dataset.inhalt = html;
+            liste.innerHTML = html;
         }
     }
 
@@ -2150,7 +2199,7 @@
             new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(stand.observedAt))
             : ' · noch keine Planetenansicht gespeichert');
         panel.append(status);
-        if (stand) panel.insertAdjacentHTML('beforeend', baueHasaGalascannerTabelle(stand, new Map(), false));
+        if (stand) panel.insertAdjacentHTML('beforeend', baueHasaGalascannerTabelle(stand, hasaPrdrMarkenJeOrbit(stand), false));
         if (hinweis.matches('td')) hinweis.append(panel);
         else if (hinweis.matches('span')) (hinweis.closest('td') || hinweis.parentElement).append(panel);
         else hinweis.after(panel);
@@ -2241,17 +2290,11 @@
 
     async function ladeHasaPrdrSystemzahlen(scan) {
         const schluessel = hasaPrdrSystemSchluessel(scan);
-        if (!schluessel) {
-            HAA_PRDR_SYSTEM = null;
-            return;
-        }
-        if (HAA_PRDR_SYSTEM?.schluessel === schluessel && Date.now() < HAA_PRDR_SYSTEM.naechsteAbfrage) return;
-        const stand = {
-            schluessel,
-            anzahl: HAA_PRDR_SYSTEM?.schluessel === schluessel ? HAA_PRDR_SYSTEM.anzahl : new Map(),
-            naechsteAbfrage: Infinity
-        };
-        HAA_PRDR_SYSTEM = stand;
+        if (!schluessel) return;
+        const vorher = HAA_PRDR_SYSTEME.get(schluessel);
+        if (vorher && Date.now() < vorher.naechsteAbfrage) return;
+        const stand = { anzahl: vorher?.anzahl || new Map(), naechsteAbfrage: Infinity };
+        HAA_PRDR_SYSTEME.set(schluessel, stand);
         const params = new URLSearchParams({ round: HASA_RUNDE, galaxy: scan.galaxy, system: scan.system });
         try {
             const antwort = await hasaJsonRequest({ url: HASA_GALAXY_READ_URL + '?' + params, timeout: 10000 });
@@ -2271,10 +2314,10 @@
             }
             stand.anzahl = zahlen;
         } catch (_) {
-            stand.anzahl = new Map();
+            // Der zuvor geladene Stand bleibt bis zur nächsten Abfrage sichtbar.
         } finally {
             stand.naechsteAbfrage = Date.now() + 60000;
-            if (HAA_PRDR_SYSTEM === stand && istHasaFuerSitzungAktiv()) {
+            if (HAA_PRDR_SYSTEME.get(schluessel) === stand && istHasaFuerSitzungAktiv()) {
                 aktualisierePrdrSymboleInGalaxie();
             }
         }
@@ -2292,8 +2335,7 @@
             const orbit = Number(koordinaten.slice(prefix.length));
             lokal.set(orbit, (lokal.get(orbit) || 0) + 1);
         }
-        const server = HAA_PRDR_SYSTEM?.schluessel === hasaPrdrSystemSchluessel(scan)
-            ? HAA_PRDR_SYSTEM.anzahl : null;
+        const server = HAA_PRDR_SYSTEME.get(hasaPrdrSystemSchluessel(scan))?.anzahl;
         for (const planet of scan.planets) {
             if (planet.changedByEvent) continue;
             // Lokale und bereits übertragene Berichte können identisch sein.
@@ -2307,22 +2349,28 @@
         const system = leseGalaxiesystemAusSichtbarerSeite();
         installiereHasaGalaxieMarkenStil();
         aktualisiereHasaExdrAnsicht(system);
-        const tabelle = document.querySelector('table.OrbitTable');
-        if (!tabelle) return;
-        const scan = projiziereHasaAsfiInLokalenScan(system);
+        aktualisiereHasaExdrZielliste();
+        const tabelle = system.state === 'visible' ? document.querySelector('table.OrbitTable') : null;
+        const scanner = document.getElementById('haa-prdr-scanner-tabelle');
+        const archiv = document.querySelector('#haa-exdr-archiv table');
+        if (!tabelle && !scanner && !archiv) return;
+        const anzeige = hasaGalascannerAnzeigeScan(system);
+        if (anzeige.state !== 'visible') return;
+        const scan = system.state === 'not_explored' ? anzeige : projiziereHasaAsfiInLokalenScan(anzeige);
         ladeHasaPrdrSystemzahlen(scan);
         const marken = hasaPrdrMarkenJeOrbit(scan);
         function setzeMarke(zelle, orbit) {
             const marke = marken.get(orbit);
-            if (marke) zelle.dataset.hasaPrdr = marke;
-            else delete zelle.dataset.hasaPrdr;
+            if (marke && zelle.dataset.hasaPrdr !== marke) zelle.dataset.hasaPrdr = marke;
+            else if (!marke && zelle.hasAttribute('data-hasa-prdr')) delete zelle.dataset.hasaPrdr;
         }
-        for (const zeile of tabelle.rows) {
+        if (tabelle) for (const zeile of tabelle.rows) {
             if (zeile.cells[2]) setzeMarke(zeile.cells[2], Number(zeile.cells[0].textContent.trim()));
         }
-        const scanner = document.getElementById('haa-prdr-scanner-tabelle');
-        if (scanner?.dataset.system === scan.galaxy + ':' + scan.system) {
-            for (const zelle of scanner.querySelectorAll('[data-hasa-orbit]')) {
+        const nebentabellen = [archiv, scanner?.dataset.system === scan.galaxy + ':' + scan.system ? scanner : null];
+        for (const nebentabelle of nebentabellen) {
+            if (!nebentabelle) continue;
+            for (const zelle of nebentabelle.querySelectorAll('[data-hasa-orbit]')) {
                 setzeMarke(zelle, Number(zelle.dataset.hasaOrbit));
             }
         }
@@ -2333,7 +2381,7 @@
         const stil = document.createElement('style');
         stil.id = 'haa-prdr-symbole-stil';
         // Pseudoelemente halten die ausgelesenen System- und Planetennamen unverändert.
-        stil.textContent = 'table.OrbitTable [data-hasa-prdr]::after,#haa-prdr-scanner-tabelle [data-hasa-prdr]::after'
+        stil.textContent = 'table.OrbitTable [data-hasa-prdr]::after,#haa-prdr-scanner-tabelle [data-hasa-prdr]::after,#haa-exdr-archiv [data-hasa-prdr]::after'
             + '{content:attr(data-hasa-prdr);display:inline-block;margin-left:.35em;color:#e3c88e;font-size:.78em;white-space:nowrap}'
             + '.haa-exdr-lampe{display:inline-block;width:.61em;height:.61em;margin:0 .5em .06em .1em;'
             + 'vertical-align:baseline;border:1px solid #aeb8c4;border-radius:50%;background:transparent}'
@@ -2697,27 +2745,31 @@
         return html;
     }
 
+    function hasaGalascannerAnzeigeScan(scan) {
+        if (scan.state === 'visible') return scan;
+        if (scan.state === 'not_explored') return leseHasaExdrSystem(scan)?.stand?.scan || scan;
+        const letzterStand = laden(STORAGE_GALASCAN_LETZTER_STAND, null);
+        return letzterStand?.state === 'visible' ? letzterStand : scan;
+    }
+
     function baueGalascannerImportHtml() {
         const scan = leseGalaxiesystemAusSichtbarerSeite();
-        let anzeigeScan = scan;
-        let letzterStand = laden(STORAGE_GALASCAN_LETZTER_STAND, null);
-
         if (scan.state === 'visible') {
             aktualisiereHasaAsfiAusScan(scan);
             speichern(STORAGE_GALASCAN_LETZTER_STAND, scan);
-            letzterStand = scan;
-        } else if (scan.state === 'not_explored') {
-            anzeigeScan = leseHasaExdrSystem(scan)?.stand?.scan || scan;
-        } else if (letzterStand && letzterStand.state === 'visible') {
-            anzeigeScan = letzterStand;
         }
         const archiv = scan.state === 'not_explored';
-        if (!archiv) anzeigeScan = projiziereHasaAsfiInLokalenScan(anzeigeScan);
-        const marken = scan.state === 'visible' ? hasaPrdrMarkenJeOrbit(anzeigeScan) : new Map();
+        const anzeige = hasaGalascannerAnzeigeScan(scan);
+        const anzeigeScan = archiv ? anzeige : projiziereHasaAsfiInLokalenScan(anzeige);
+        const marken = hasaPrdrMarkenJeOrbit(anzeigeScan);
         return '<div style="padding:4px 0 2px 0;">'
             + (archiv ? '<p style="color:#aaa;">' + (anzeigeScan.state === 'visible' ? 'Letzter bekannter Stand'
                 : 'Derzeit keine Sicht') + ' · ' + esc(scan.galaxy + ':' + scan.system) + '</p>' : '')
-            + (anzeigeScan.state === 'visible' ? baueHasaGalascannerTabelle(anzeigeScan, marken, true, archiv) : '') + '</div>';
+            + (anzeigeScan.state === 'visible'
+                ? '<div style="font-size:.92em;color:#c6cbd3;">' + esc(anzeigeScan.galaxy + ':' + anzeigeScan.system
+                    + (anzeigeScan.systemName ? ' · ' + anzeigeScan.systemName : '')) + '</div>'
+                  + baueHasaGalascannerTabelle(anzeigeScan, marken, true, archiv) : '')
+            + '<details style="margin-top:5px;"><summary>Eigene EXDR-Ziele</summary><ul id="haa-exdr-ziele"></ul></details></div>';
     }
 
     function baueHasaGalascannerTabelle(anzeigeScan, marken, scanner, archiv = !scanner) {
@@ -5934,6 +5986,7 @@ return box;
         verbindeBaualarmButtons(ziel, baueBox);
         verbindeForschungsalarmButtons(forschung, baueBox);
         verbindeGalascannerButtons();
+        aktualisierePrdrSymboleInGalaxie();
         aktualisiereBauMarkierungen();
     }
 
@@ -8737,8 +8790,9 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         beendeHasaFensterInteraktion();
         setzeHasaSitzungAktiv(false);
         stoppeHasaLaufendeArbeit();
-        HAA_PRDR_SYSTEM = null;
+        HAA_PRDR_SYSTEME.clear();
         HAA_EXDR_SICHTUNG = null;
+        HAA_EXDR_REGISTER_BENUTZER = null;
         HAA_EXDR_ARCHIV_ANFRAGEN.clear();
         document.querySelectorAll('.haa-exdr-lampe, .haa-exdr-archiv').forEach(element => element.remove());
         document.getElementById('haa-prdr-symbole-stil')?.remove();
