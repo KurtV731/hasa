@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.10
+// @version      1.4.0-alpha.11
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -60,7 +60,7 @@
 ==========================================================
  HASA – Horizon Ascension Assistant
 
- Version : 1.4.0 Alpha 10
+ Version : 1.4.0 Alpha 11
  Status  : Anmeldestatus, Tages-Sitzung und vorhandene Spielassistenten
  Build   : 2026-10-19
 
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 10';
+    const HASA_VERSION = '1.4.0 Alpha 11';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -248,6 +248,9 @@
     let HAA_GALASCAN_TIMER = null;
     let HAA_EXDR_SICHTUNG = null;
     let HAA_EXDR_REGISTER_BENUTZER = null;
+    let HAA_EXDR_LISTENANSICHT = null;
+    let HAA_EXDR_INDEXSTAND = null;
+    const HASA_EXDR_SEITENGROESSE = 30;
     const HAA_EXDR_ARCHIV_ANFRAGEN = new Map();
     const galascannerWarteschlange = [];
     const galascannerVorgemerkt = new Set();
@@ -2024,13 +2027,29 @@
         const zeit = hasaMotivationStartzeit(spielzeit?.[0]);
         if (zeit === null) return false;
         const key = hasaExdrSpeicherbasis(owner, ziel.galaxy, ziel.system) + ':ankunft';
-        const neuer = zeit > (laden(key, null)?.zeit ?? -Infinity);
+        const vorher = laden(key, null);
+        const neuer = zeit > (vorher?.zeit ?? -Infinity);
+        const koordinate = ziel.galaxy + ':' + ziel.system;
+        if (!neuer && HAA_EXDR_INDEXSTAND?.owner === owner && HAA_EXDR_INDEXSTAND.ziele.has(koordinate)) return false;
         if (neuer) speichern(key, { zeit, name: ziel.name });
         const indexKey = hasaExdrZielindex(owner);
         const index = laden(indexKey, []);
-        const vorhanden = index.some(e => e.galaxy === ziel.galaxy && e.system === ziel.system);
-        if (!vorhanden) speichern(indexKey, [...index, { galaxy: ziel.galaxy, system: ziel.system }]);
-        return neuer || !vorhanden;
+        if (HAA_EXDR_INDEXSTAND?.owner !== owner) {
+            HAA_EXDR_INDEXSTAND = { owner, ziele: new Set(index.map(e => e.galaxy + ':' + e.system)) };
+        }
+        const position = index.findIndex(e => e.galaxy === ziel.galaxy && e.system === ziel.system);
+        const name = neuer ? ziel.name : vorher.name;
+        const indexGeaendert = position === -1 || (neuer && index[position].name !== name);
+        if (indexGeaendert) {
+            const eintrag = { galaxy: ziel.galaxy, system: ziel.system, name };
+            const aktualisiert = index.slice();
+            if (position === -1) aktualisiert.push(eintrag);
+            else aktualisiert[position] = eintrag;
+            speichern(indexKey, aktualisiert);
+            if (HAA_EXDR_LISTENANSICHT?.owner === owner) HAA_EXDR_LISTENANSICHT.neulesenAb = 0;
+        }
+        HAA_EXDR_INDEXSTAND.ziele.add(koordinate);
+        return neuer || indexGeaendert;
     }
 
     function uebernehmeHasaExdrAnkunft(eintrag) {
@@ -2046,23 +2065,90 @@
         return false;
     }
 
-    function aktualisiereHasaExdrZielliste() {
-        const liste = document.getElementById('haa-exdr-ziele');
-        if (!liste) return;
+    function hasaExdrListenansicht() {
         const owner = ereignisScannerBenutzer();
-        const inhalt = owner ? laden(hasaExdrZielindex(owner), []).slice()
-            .sort((a,b) => a.galaxy - b.galaxy || a.system - b.system).map(ziel => {
-                const info = leseHasaExdrSystem(ziel);
-                if (!info?.ankunft) return '';
-                const fehlt = info.blindSeit !== null && info.blindSeit >= info.ankunft.zeit;
-                return '<li>' + esc(ziel.galaxy + ':' + ziel.system + ' · ' + info.ankunft.name)
-                    + ' <span style="color:#b6bcc5;">– ' + (fehlt ? 'Sicht verloren' : 'Ankunft gemeldet') + '</span></li>';
-            }).join('') : '';
-        const html = inhalt || '<li>Keine eigenen EXDR-Meldungen erfasst.</li>';
-        if (liste.dataset.inhalt !== html) {
-            liste.dataset.inhalt = html;
-            liste.innerHTML = html;
+        if (!HAA_EXDR_LISTENANSICHT || HAA_EXDR_LISTENANSICHT.owner !== owner) {
+            HAA_EXDR_LISTENANSICHT = { owner, offen: false, suche: '', seite: 0, neulesenAb: 0, ziele: [], treffer: null };
         }
+        return HAA_EXDR_LISTENANSICHT;
+    }
+
+    function verbindeHasaExdrZielliste() {
+        const details = document.getElementById('haa-exdr-zielbereich');
+        if (!details) return;
+        const zustand = hasaExdrListenansicht();
+        const suche = document.getElementById('haa-exdr-suche');
+        suche.value = zustand.suche;
+        details.open = zustand.offen;
+        details.ontoggle = () => {
+            if (zustand.offen !== details.open) zustand.neulesenAb = 0;
+            zustand.offen = details.open;
+            aktualisiereHasaExdrZielliste();
+        };
+        suche.oninput = () => {
+            zustand.suche = suche.value;
+            zustand.seite = 0;
+            zustand.treffer = null;
+            aktualisiereHasaExdrZielliste();
+        };
+        document.getElementById('haa-exdr-zurueck').onclick = () => {
+            zustand.seite--;
+            aktualisiereHasaExdrZielliste();
+        };
+        document.getElementById('haa-exdr-weiter').onclick = () => {
+            zustand.seite++;
+            aktualisiereHasaExdrZielliste();
+        };
+    }
+
+    function aktualisiereHasaExdrZielliste() {
+        const details = document.getElementById('haa-exdr-zielbereich');
+        if (!details?.open) return;
+        const zustand = hasaExdrListenansicht();
+        const jetzt = Date.now();
+        if (zustand.neulesenAb <= jetzt) {
+            const index = zustand.owner ? laden(hasaExdrZielindex(zustand.owner), []) : [];
+            const alteNamen = new Map(zustand.ziele.map(ziel => [ziel.key, ziel.name]));
+            zustand.ziele = index.slice().sort((a,b) => a.galaxy - b.galaxy || a.system - b.system).map(ziel => {
+                const key = hasaExdrSpeicherbasis(zustand.owner, ziel.galaxy, ziel.system);
+                // Ältere Indizes enthalten die Zielkoordinaten; der Name steht im Ankunftsbeleg.
+                const name = ziel.name ?? alteNamen.get(key) ?? laden(key + ':ankunft', null)?.name ?? '';
+                const koordinate = ziel.galaxy + ':' + ziel.system;
+                return { key, name, koordinate, suchtext: (koordinate + ' ' + name).toLocaleLowerCase('de-DE') };
+            });
+            zustand.neulesenAb = jetzt + 60000;
+            zustand.treffer = null;
+        }
+        if (!zustand.treffer) {
+            const suche = zustand.suche.trim().toLocaleLowerCase('de-DE').replace(/\s*:\s*/g, ':');
+            // Eine vollständige Koordinate soll nur das angegebene System finden.
+            const genau = /^\d+:\d+$/.test(suche);
+            zustand.treffer = suche ? zustand.ziele.filter(ziel =>
+                genau ? ziel.koordinate === suche : ziel.suchtext.includes(suche)) : zustand.ziele;
+        }
+        const gesamt = zustand.treffer.length;
+        const seiten = Math.max(1, Math.ceil(gesamt / HASA_EXDR_SEITENGROESSE));
+        zustand.seite = Math.min(Math.max(0, zustand.seite), seiten - 1);
+        const von = zustand.seite * HASA_EXDR_SEITENGROESSE;
+        const eintraege = zustand.treffer.slice(von, von + HASA_EXDR_SEITENGROESSE);
+        const inhalt = eintraege.map(ziel => {
+            const ankunft = laden(ziel.key + ':ankunft', null);
+            const blindSeit = laden(ziel.key + ':sichtverlust', null);
+            const fehlt = ankunft && blindSeit !== null && blindSeit >= ankunft.zeit;
+            return '<li>' + esc(ziel.koordinate + (ziel.name ? ' · ' + ziel.name : ''))
+                + ' <span style="color:#b6bcc5;">– ' + (fehlt ? 'Sicht verloren' : 'Ankunft gemeldet') + '</span></li>';
+        }).join('');
+        const liste = document.getElementById('haa-exdr-ziele');
+        if (liste.dataset.inhalt !== inhalt) {
+            liste.dataset.inhalt = inhalt;
+            liste.innerHTML = inhalt;
+        }
+        const status = document.getElementById('haa-exdr-zielstatus');
+        const text = gesamt ? (von + 1) + '–' + (von + eintraege.length) + ' von ' + gesamt
+            : zustand.suche.trim() ? 'Keine passenden Ziele' : 'Keine eigenen EXDR-Meldungen erfasst';
+        if (status.textContent !== text) status.textContent = text;
+        document.getElementById('haa-exdr-zurueck').disabled = zustand.seite === 0;
+        document.getElementById('haa-exdr-weiter').disabled = zustand.seite >= seiten - 1;
     }
 
     function leseHasaExdrSystem(scan) {
@@ -2797,7 +2883,12 @@
                 ? '<div style="font-size:.92em;color:#c6cbd3;">' + esc(anzeigeScan.galaxy + ':' + anzeigeScan.system
                     + (anzeigeScan.systemName ? ' · ' + anzeigeScan.systemName : '')) + '</div>'
                   + baueHasaGalascannerTabelle(anzeigeScan, marken, true, archiv) : '')
-            + '<details style="margin-top:5px;"><summary>Eigene EXDR-Ziele</summary><ul id="haa-exdr-ziele"></ul></details></div>';
+            + '<details id="haa-exdr-zielbereich" style="margin-top:5px;"><summary>Eigene EXDR-Ziele</summary>'
+            + '<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:5px;">'
+            + '<input id="haa-exdr-suche" type="search" aria-label="EXDR-Ziele suchen" placeholder="System oder Koordinate" style="flex:1 1 11em;min-width:0;">'
+            + '<button id="haa-exdr-zurueck" type="button" aria-label="Vorherige Seite" title="Vorherige Seite" disabled>‹</button>'
+            + '<button id="haa-exdr-weiter" type="button" aria-label="Nächste Seite" title="Nächste Seite" disabled>›</button>'
+            + '<output id="haa-exdr-zielstatus" aria-live="polite"></output></div><ul id="haa-exdr-ziele"></ul></details></div>';
     }
 
     function baueHasaGalascannerTabelle(anzeigeScan, marken, scanner, archiv = !scanner) {
@@ -6018,6 +6109,7 @@ return box;
         verbindeBaualarmButtons(ziel, baueBox);
         verbindeForschungsalarmButtons(forschung, baueBox);
         verbindeGalascannerButtons();
+        verbindeHasaExdrZielliste();
         aktualisierePrdrSymboleInGalaxie();
         aktualisiereBauMarkierungen();
     }
@@ -8825,6 +8917,8 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         HAA_PRDR_SYSTEME.clear();
         HAA_EXDR_SICHTUNG = null;
         HAA_EXDR_REGISTER_BENUTZER = null;
+        HAA_EXDR_LISTENANSICHT = null;
+        HAA_EXDR_INDEXSTAND = null;
         HAA_EXDR_ARCHIV_ANFRAGEN.clear();
         document.querySelectorAll('.haa-exdr-lampe, .haa-exdr-archiv').forEach(element => element.remove());
         document.getElementById('haa-prdr-symbole-stil')?.remove();
