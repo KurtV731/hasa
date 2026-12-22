@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.9
+// @version      1.4.0-alpha.10
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -60,7 +60,7 @@
 ==========================================================
  HASA – Horizon Ascension Assistant
 
- Version : 1.4.0 Alpha 9
+ Version : 1.4.0 Alpha 10
  Status  : Anmeldestatus, Tages-Sitzung und vorhandene Spielassistenten
  Build   : 2026-10-19
 
@@ -226,7 +226,7 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 9';
+    const HASA_VERSION = '1.4.0 Alpha 10';
     const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -3169,14 +3169,13 @@
         const dbBereit = HAA_INDEXEDDB_STATUS.zustand === 'bereit';
         const dbFarbe = dbBereit ? '#7CFF7C' : (HAA_INDEXEDDB_STATUS.zustand === 'fehler' ? '#FF9A7C' : '#FFD27C');
         let html = '';
-        html += '<div style="margin-top:8px;border-top:1px solid #777;padding-top:5px;';
-        html += 'font-size:11px;color:#aaa;line-height:1.35;">';
+        html += '<div class="haa-kopfstatus"><div class="haa-kopfstatus-text">';
         html += '<div>Version: <b style="color:#FFD27C;">' + esc(HASA_VERSION) + '</b></div>';
         html += '<div>Spielrunde: <b style="color:#7CFF7C;">' + esc(HASA_RUNDE) + '</b></div>';
         html += '<div>Speicher: <b style="color:' + (gmSpeicherVerfuegbar() ? '#7CFF7C' : '#FFD27C') + ';">' + esc(hasaSpeicherName()) + '</b></div>';
         html += '<div>Lokale DB: <b style="color:' + dbFarbe + ';">' + esc(hasaIndexedDbStatusText()) + '</b></div>';
         html += '<div style="font-size:10px;color:#777;">Build: ' + esc(HASA_BUILD_LABEL) + '</div>';
-        html += '</div>';
+        html += '</div>' + baueNavigationHtml() + '</div>';
         return html;
     }
 
@@ -4022,6 +4021,15 @@
                 + '#haa-box,#haa-box *{box-sizing:border-box;}'
                 + '#haa-box{contain:inline-size;}'
                 + '#haa-box>*{min-width:0;max-width:100%;}'
+                + '#haa-box .haa-kopfstatus{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;'
+                + 'column-gap:8px;flex:none;margin-top:8px;border-top:1px solid #777;padding-top:5px;}'
+                + '#haa-box .haa-kopfstatus-text{min-width:0;overflow-wrap:anywhere;font-size:11px;color:#aaa;line-height:1.35;}'
+                + '#haa-box .haa-direktlinks{display:grid;grid-template-columns:repeat(2,27px);gap:3px;'
+                + 'padding-inline-start:8px;border-inline-start:1px solid #6b6259;}'
+                + '#haa-box .haa-direktlinks a{display:grid;place-items:center;min-height:27px;border:1px solid #71675b;'
+                + 'border-radius:3px;background:#302a23;text-decoration:none;font-size:16px;line-height:1;}'
+                + '#haa-box .haa-direktlinks a:hover,#haa-box .haa-direktlinks a[aria-current="page"]{border-color:#ffd27c;background:#453b2b;}'
+                + '#haa-box .haa-direktlinks a:focus-visible{outline:2px solid #ffd27c;outline-offset:1px;}'
                 + '#haa-box details.haa-accordion{min-width:0;max-width:100%;overflow:hidden;}'
                 + '#haa-box details.haa-accordion>summary{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;}'
                 + '#haa-box .haa-bereich-inhalt{width:100%;min-width:0;max-width:100%;overflow-x:auto;overflow-wrap:anywhere;word-break:break-word;}'
@@ -4217,28 +4225,16 @@ return box;
             { key: 'fleet', label: 'Flotte', icon: '🎯', url: 'https://horiversum.org/game/main/main.php?cmd=fleet' }
         ];
 
-        let html = '';
-        html += '<div style="border-top:1px solid #555;border-bottom:1px solid #555;padding:7px 0;margin:7px 0;">';
-        html += '<div style="padding:0 4px 5px;color:#aaa;font-size:11px;">Horizon-Bereich direkt öffnen:</div>';
-        html += '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">';
-
-        eintraege.forEach(function (e) {
+        let html = '<nav class="haa-direktlinks" aria-label="Horizon-Direktlinks">';
+        for (const e of eintraege) {
             const aktiv = aktuell === e.key
                 || (e.key === 'research' && aktuell === 'forschung')
                 || (e.key === 'building' && aktuell === 'gebäude');
-
-            html += '<a href="' + esc(e.url) + '" title="' + esc(e.label + ' direkt in Horizon öffnen') + '" ';
-            html += 'style="display:block;text-align:center;text-decoration:none;padding:4px 2px;border-radius:3px;';
-            html += 'color:' + (aktiv ? '#FFD27C' : '#bbb') + ';';
-            html += 'background:' + (aktiv ? 'rgba(255,210,124,.08)' : 'transparent') + ';">';
-            html += '<div style="font-size:19px;line-height:1.1;">' + esc(e.icon) + '</div>';
-            html += '<div style="font-size:11px;margin-top:2px;">' + esc(e.label) + '</div>';
-            html += '</a>';
-        });
-
-        html += '</div>';
-        html += '</div>';
-        return html;
+            html += '<a href="' + esc(e.url) + '" aria-label="' + esc(e.label) + '" title="'
+                + esc(e.label + ' direkt in Horizon öffnen') + '"' + (aktiv ? ' aria-current="page"' : '')
+                + '><span aria-hidden="true">' + esc(e.icon) + '</span></a>';
+        }
+        return html + '</nav>';
     }
 
     function baueBereichsanalyseHtml() {
@@ -5971,7 +5967,6 @@ return box;
                 ascensionHtml += '</div>';
             }
 
-            html += baueNavigationHtml();
             html += baueHasaWerkzeugleisteHtml();
             ascensionHtml += bauePlanungsstandResetHtml();
             if (hatAscensionPunkte(ascStatus) || istAscensionSeite() || hasaAscensionFreigeschaltet()) {
