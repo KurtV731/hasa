@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.13
+// @version      1.4.0-alpha.14
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -226,8 +226,8 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 13';
-    const HASA_BUILD_LABEL = '1.4.0-alpha13-flottenstatus';
+    const HASA_VERSION = '1.4.0 Alpha 14';
+    const HASA_BUILD_LABEL = '1.4.0-alpha14-flottenhinweis';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
     // Die MariaDB und sämtliche Schreibendpunkte trennen Runde 7 und 8 jetzt
@@ -5852,13 +5852,15 @@ return box;
             + '<div><strong id="haa-flottenkapazitaet-titel" style="color:#d7f0f3;">Flottenkapazität</strong>'
             + '<div style="font-size:11px;color:#c6d9df;">' + esc(planet || 'Aktueller Planet nicht erkannt') + '</div></div>'
             + '<div role="status" style="text-align:right;"><strong data-flottenkapazitaet-wert data-ist="' + (istPasst ? esc(ist.anzahl) : '') + '" data-ist-quelle="' + (istPasst && ist.gebaeude ? 'Gebäudestatus' : 'Spielwert eingetragen') + '" style="font-size:20px;color:#a6eaf0;">–</strong>'
-            + ' <span style="font-size:11px;color:#c6d9df;">/ 84 Flotten</span><div data-flottenkapazitaet-status style="font-size:11px;color:#c6d9df;"></div></div></div>'
+            + ' <span style="font-size:11px;color:#c6d9df;">Flotten</span><div data-flottenkapazitaet-status style="font-size:11px;color:#c6d9df;"></div></div></div>'
             + '<details style="border-top:1px solid #40646b;"><summary style="padding:5px 10px;cursor:pointer;color:#d7f0f3;">Stufen &amp; Ausbau vergleichen</summary>'
-            + '<div style="padding:0 10px 8px;overflow-x:auto;"><table style="width:100%;border-spacing:4px;text-align:left;">'
+            + '<div style="padding:0 10px 8px;overflow-x:auto;">'
+            + '<p style="font-size:11px;color:#c6d9df;margin:0 0 5px;">Die Ausbauformel ist im Spiel noch nicht vollständig verifiziert.</p>'
+            + '<table style="width:100%;border-spacing:4px;text-align:left;">'
             + '<thead style="color:#c6d9df;"><tr><th scope="col">Gebäude / Forschung</th><th scope="col">Stufe</th><th scope="col">Zuwachs laut Formel</th></tr></thead><tbody>'
             + felder + '</tbody></table><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;">'
             + '<button type="button" data-flottenkapazitaet-reset>Ist-Stand übernehmen</button>'
-            + '<button type="button" data-flottenkapazitaet-maximum>Ausbau für 84 Flotten</button>'
+            + '<button type="button" data-flottenkapazitaet-maximum>Vollausbau im Modell (84 Flotten)</button>'
             + (planetKey ? '<button type="button" data-flottenkapazitaet-ist>Spielwert eintragen</button>' : '') + '</div>'
             + '<p data-flottenkapazitaet-abgleich hidden style="font-size:11px;color:#c6d9df;margin:7px 0 0;"></p>'
             + '<p style="font-size:11px;color:#c6d9df;margin:7px 0 0;">Raumstation und Raumhafen ergeben den Basiswert. Ab Stufe 2 bringt jede Forschungsstufe zusätzlich 1/15 des Basiswerts.</p>'
@@ -5891,7 +5893,7 @@ return box;
             wert.textContent = spielwert !== null ? HASA_FLOTTEN_IST_ZAHL.format(spielwert)
                 : ergebnis ? (luecken.length ? '≥ ' : '') + HASA_FLOTTENZAHL.format(ergebnis.fuenfzehntel / 15) : '–';
             status.textContent = spielwert !== null ? 'Ist-Wert · ' + wert.dataset.istQuelle
-                : ergebnis ? (vorschau ? 'Vorschau' : 'Berechnet') + (luecken.length ? ' · ' + luecken[0].name + ' fehlt im Datenstand' : ' · Basis ' + ergebnis.basis)
+                : ergebnis ? (vorschau ? 'Vorschau nach Formel' : 'Formelwert') + (luecken.length ? ' · ' + luecken[0].name + ' fehlt im Datenstand' : ' · Basis ' + ergebnis.basis)
                     : ungueltig ? 'Stufenbereich prüfen' : 'Gebäudestatus → Flotte öffnen oder Stufen eintragen';
             const formelwert = ergebnis ? HASA_FLOTTEN_IST_ZAHL.format(ergebnis.fuenfzehntel / 15) : '';
             abgleich.hidden = spielwert === null || luecken.length > 0 || !ergebnis || formelwert === wert.textContent;
