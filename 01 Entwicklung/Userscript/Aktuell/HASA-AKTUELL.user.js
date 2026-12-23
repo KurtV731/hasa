@@ -1085,6 +1085,7 @@
     const HASA_PRODUCTION_API = 'https://hasa.li/api/production-samples.php';
     const HASA_EVENT_LIST = 'https://hasa.li/api/events.php';
     const HASA_REPORT_ARCHIVE = 'https://hasa.li/api/report-archive.php';
+    const HASA_SHARE_LEDGER = 'https://hasa.li/api/share-ledger.php';
     const STORAGE_PRODUCTION_TRACKER = 'hasa_production_tracker_v1_' + HASA_RUNDE_SCHLUESSEL;
     const STORAGE_PRODUCTION_SAMPLES = 'hasa_production_samples_v1_' + HASA_RUNDE_SCHLUESSEL;
     let HAA_EVENT_SYNC_BUSY = false;
@@ -2678,6 +2679,10 @@
         if (berichtsarchiv) berichtsarchiv.onclick = function () {
             window.open(hasaBerichtsarchivUrl(), '_blank', 'noopener');
         };
+        const aktienbuch = document.getElementById('haa-aktienbuch');
+        if (aktienbuch) aktienbuch.onclick = function () {
+            window.open(HASA_SHARE_LEDGER+'?round='+HASA_RUNDE, '_blank', 'noopener');
+        };
         const adressbuch=document.getElementById('haa-adressbuch');
         if(adressbuch)adressbuch.onclick=function(){window.open(HASA_ADDRESS_API+'?round='+HASA_RUNDE,'_blank','noopener');};
         const datenbank = document.getElementById('haa-galascan-datenbank');
@@ -2791,6 +2796,7 @@
             + '<button id="haa-galascan-datenbank" type="button">Galaxiedatenbank</button>'
             + '<button id="haa-events-scans" type="button">Ereignisse und Scans</button>'
             + '<button id="haa-berichtsarchiv" type="button">Gesicherte Berichte</button>'
+            + '<button id="haa-aktienbuch" type="button">Aktienbuch</button>'
             + '<button id="haa-ressourcen" type="button">Ressourcen und Produktion</button>'
             + '<button id="haa-kampfbericht" type="button">Kampfberichte</button>'
             + '<button id="haa-adressbuch" type="button">Adressbuch</button>'

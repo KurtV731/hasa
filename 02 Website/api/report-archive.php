@@ -28,7 +28,8 @@ $filters = "owner_user_id=? AND round_number=? AND details_text<>'' AND details_
 $params = [(int)$user['id'], $round];
 $listUrl = 'report-archive.php?'.http_build_query(['round'=>$round, 'q'=>$search]);
 $navigation = '<nav><a href="events.php?view=hub&amp;round='.$round.'">Ereignisse und Scans</a> · '
-    .'<a href="'.hasaAuthEscape($listUrl).'">Gesicherte Berichte</a></nav>';
+    .'<a href="'.hasaAuthEscape($listUrl).'">Gesicherte Berichte</a> · '
+    .'<a href="share-ledger.php?round='.$round.'">Aktienbuch</a></nav>';
 
 if ($message !== '') {
     $query = $pdo->prepare('SELECT subject,reported_game_time,details_text FROM hasa_event_reports WHERE '.$filters.' AND message_id=?');
