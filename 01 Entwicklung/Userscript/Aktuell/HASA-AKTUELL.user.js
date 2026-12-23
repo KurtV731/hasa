@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.11
+// @version      1.4.0-alpha.12
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -226,8 +226,8 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 11';
-    const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
+    const HASA_VERSION = '1.4.0 Alpha 12';
+    const HASA_BUILD_LABEL = '1.4.0-alpha12-flottenkapazitaet';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
     // Die MariaDB und sämtliche Schreibendpunkte trennen Runde 7 und 8 jetzt
@@ -5647,6 +5647,125 @@ return box;
         }
         return html+'<small>Reihenfolge nach Voraussetzungen; keine Zusage des zeitlich schnellsten Wegs. Ressourcen, Energie und freie Bau-/Forschungsplätze vor dem Start im Spiel prüfen. Nach neu erfasstem Fortschritt wird die Liste angepasst.</small></section>';
     }
+    // Ausbauschwellen und Forschungswirkung nach primezahls Angaben und Kurts Spielabgleich.
+    const HASA_FLOTTENSTUFEN = [
+        { id: 'SPACESTATION', name: 'Raumstation', type: 'building', max: 22, schwellen: [[2, 1], [7, 2], [12, 4], [17, 8]] },
+        { id: 'SPACEPORT', name: 'Raumhafen', type: 'building', max: 18, schwellen: [[1, 1], [8, 2], [13, 4]] },
+        { id: 'NAVIGATIONTECH', name: 'Navigationstechnik', type: 'research', max: 31 },
+        { id: 'COMPUTERTECH', name: 'Computertechnik', type: 'research', max: 31 },
+        { id: 'COMMUNICATIONTECH', name: 'Kommunikationstechnik', type: 'research', max: 31 }
+    ];
+    const HASA_FLOTTENZAHL = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
+
+    function berechneFlottenkapazitaet(stufen) {
+        let basis = 0;
+        let wirksameForschung = 0;
+        for (const objekt of HASA_FLOTTENSTUFEN) {
+            const stufe = stufen[objekt.id];
+            if (!Number.isInteger(stufe) || stufe < 0 || stufe > objekt.max) return null;
+            if (objekt.schwellen) {
+                let beitrag = 0;
+                for (const [schwelle, wert] of objekt.schwellen) {
+                    if (stufe >= schwelle) beitrag = wert;
+                }
+                basis += beitrag;
+            } else {
+                wirksameForschung += Math.max(0, stufe - 1);
+            }
+        }
+        // In Fünfzehnteln rechnen und erst bei der Anzeige auf zwei Stellen runden.
+        return { basis, wirksameForschung, fuenfzehntel: basis * (15 + wirksameForschung) };
+    }
+
+    function naechsteWirksameFlottenstufe(objekt, stufe) {
+        if (stufe === null) return null;
+        if (objekt.schwellen) return objekt.schwellen.find(([schwelle]) => schwelle > stufe)?.[0] ?? null;
+        return stufe < objekt.max ? Math.max(2, stufe + 1) : null;
+    }
+
+    function leseFlottenkapazitaetsstufen() {
+        const forschung = laden(techTreeAktuellerStandKey(), {}) || {};
+        const forschungGelesen = Object.values(forschung).some(eintrag => eintrag?.type === 'research')
+            || HASA_FLOTTENSTUFEN.some(objekt => objekt.type === 'research' && forschung['id:' + objekt.id]);
+        return Object.fromEntries(HASA_FLOTTENSTUFEN.map(function (objekt) {
+            if (objekt.type === 'research' && !forschungGelesen) return [objekt.id, null];
+            const aktuell = ermittleErfuellungsstand({ ...objekt, level: 1 }).aktuell;
+            return [objekt.id, aktuell ?? (objekt.type === 'research' ? 0 : null)];
+        }));
+    }
+
+    function baueFlottenkapazitaetHtml() {
+        const stufen = leseFlottenkapazitaetsstufen();
+        const planet = techTreeGebaeudeSpeicherKey()
+            ? text(document.querySelector('.ResPlanetName')) || findeAktuellenPlanetennamen() : '';
+        const felder = HASA_FLOTTENSTUFEN.map(function (objekt) {
+            const id = 'haa-flottenstufe-' + objekt.id;
+            return '<tr><th scope="row"><label for="' + id + '">' + objekt.name + '</label></th>'
+                + '<td><input id="' + id + '" type="number" min="0" max="' + objekt.max + '" step="1" value="'
+                + esc(stufen[objekt.id] ?? '') + '" placeholder="–" style="width:4em;"></td>'
+                + '<td data-naechste-flottenstufe="' + objekt.id + '" style="color:#c6d9df;"></td></tr>';
+        }).join('');
+        return '<section id="haa-flottenkapazitaet" aria-labelledby="haa-flottenkapazitaet-titel" style="margin:3px 0 9px;border:1px solid #40646b;border-radius:6px;background:#1a2930;">'
+            + '<div style="padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">'
+            + '<div><strong id="haa-flottenkapazitaet-titel" style="color:#d7f0f3;">Flottenkapazität</strong>'
+            + '<div style="font-size:11px;color:#c6d9df;">' + esc(planet || 'Aktueller Planet nicht erkannt') + '</div></div>'
+            + '<div role="status" style="text-align:right;"><strong data-flottenkapazitaet-wert style="font-size:20px;color:#a6eaf0;">–</strong>'
+            + ' <span style="font-size:11px;color:#c6d9df;">/ 84 Flotten</span><div data-flottenkapazitaet-status style="font-size:11px;color:#c6d9df;"></div></div></div>'
+            + '<details style="border-top:1px solid #40646b;"><summary style="padding:5px 10px;cursor:pointer;color:#d7f0f3;">Stufen &amp; Ausbau vergleichen</summary>'
+            + '<div style="padding:0 10px 8px;overflow-x:auto;"><table style="width:100%;border-spacing:4px;text-align:left;">'
+            + '<thead style="color:#c6d9df;"><tr><th scope="col">Gebäude / Forschung</th><th scope="col">Stufe</th><th scope="col">Nächster Zuwachs</th></tr></thead><tbody>'
+            + felder + '</tbody></table><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;">'
+            + '<button type="button" data-flottenkapazitaet-reset>Ist-Stand übernehmen</button>'
+            + '<button type="button" data-flottenkapazitaet-maximum>Ausbau für 84 Flotten</button></div>'
+            + '<p style="font-size:11px;color:#c6d9df;margin:7px 0 0;">Raumstation und Raumhafen ergeben den Basiswert. Ab Stufe 2 bringt jede Forschungsstufe zusätzlich 1/15 des Basiswerts.</p>'
+            + '</div></details></section>';
+    }
+
+    function verbindeFlottenkapazitaet() {
+        const karte = document.getElementById('haa-flottenkapazitaet');
+        if (!karte) return;
+        const zeilen = HASA_FLOTTENSTUFEN.map(objekt => ({
+            objekt,
+            feld: karte.querySelector('#haa-flottenstufe-' + objekt.id),
+            naechste: karte.querySelector('[data-naechste-flottenstufe="' + objekt.id + '"]')
+        }));
+        const wert = karte.querySelector('[data-flottenkapazitaet-wert]');
+        const status = karte.querySelector('[data-flottenkapazitaet-status]');
+        function aktualisieren() {
+            const stufen = Object.fromEntries(zeilen.map(({ objekt, feld }) => [
+                objekt.id, feld.value === '' || !feld.validity.valid ? null : feld.valueAsNumber
+            ]));
+            const ergebnis = berechneFlottenkapazitaet(stufen);
+            const vorschau = zeilen.some(({ feld }) => feld.value !== feld.defaultValue);
+            wert.textContent = ergebnis ? HASA_FLOTTENZAHL.format(ergebnis.fuenfzehntel / 15) : '–';
+            status.textContent = ergebnis ? (vorschau ? 'Vorschau' : 'Aktueller Stand') + ' · Basis ' + ergebnis.basis : 'Stufen im Spiel lesen oder eintragen';
+            for (const { objekt, naechste } of zeilen) {
+                const stufe = stufen[objekt.id];
+                const ziel = naechsteWirksameFlottenstufe(objekt, stufe);
+                if (ziel === null) {
+                    naechste.textContent = stufe === null ? '–' : 'Kein weiterer Zuwachs';
+                    continue;
+                }
+                const nachAusbau = ergebnis && berechneFlottenkapazitaet({ ...stufen, [objekt.id]: ziel });
+                const diff = nachAusbau ? nachAusbau.fuenfzehntel - ergebnis.fuenfzehntel : null;
+                naechste.textContent = diff === 0 ? 'Gebäudebasis fehlt'
+                    : 'Stufe ' + ziel + (diff === null ? '' : ' · +' + HASA_FLOTTENZAHL.format(diff / 15));
+            }
+        }
+        karte.addEventListener('input', aktualisieren);
+        karte.querySelector('[data-flottenkapazitaet-reset]').onclick = function () {
+            for (const { feld } of zeilen) feld.value = feld.defaultValue;
+            aktualisieren();
+        };
+        karte.querySelector('[data-flottenkapazitaet-maximum]').onclick = function () {
+            for (const { objekt, feld } of zeilen) {
+                feld.value = objekt.schwellen?.[objekt.schwellen.length - 1][0] ?? objekt.max;
+            }
+            aktualisieren();
+        };
+        aktualisieren();
+    }
+
     function baueTechTreeTestHtml() {
         const previous = HAA_PLAN_LESEKONTEXT;
         HAA_PLAN_LESEKONTEXT = { reads: new Map(), planetErmittelt: false, planetKey: null };
@@ -5667,7 +5786,7 @@ return box;
         const unbekannt = bewertet.filter(function (req) { return req.aktuell === null; });
         const erledigt = bewertet.filter(function (req) { return req.erledigt; });
         const sichtbar = erledigteZeigen ? bewertet : bewertet.filter(function(req) { return !req.erledigt; });
-        let html = baueStanNavigationHtml();
+        let html = baueFlottenkapazitaetHtml() + baueStanNavigationHtml();
         if (!zielId) return html + '<div style="margin-top:8px;color:#aaa;">Nach dem STAN-Import ein Ziel auswählen.</div>';
         html += '<div style="margin-top:9px;border-top:1px solid #555;padding-top:7px;">';
         html += '<div style="font-size:12px;margin-bottom:5px;">Zielstufe: <input id="haa-techtree-zielstufe" type="number" min="1" max="999" value="' + esc(zielStufe) + '" style="width:65px;"> · Gebäude: aktueller Planet · Forschung: planetenübergreifend</div>';
@@ -5699,6 +5818,7 @@ return box;
     }
 
     function verbindeTechTreeTestButtons() {
+        verbindeFlottenkapazitaet();
         const neuEinlesen = document.getElementById('haa-stand-neueinlesen');
         if (neuEinlesen) neuEinlesen.onclick = techTreeSpielstandNeuEinlesen;
         const stanBtn = document.getElementById('haa-stan-import');
