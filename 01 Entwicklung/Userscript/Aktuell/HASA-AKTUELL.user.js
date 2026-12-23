@@ -512,7 +512,9 @@
         const zeile = link.closest('tr');
         const cells = zeile ? Array.from(zeile.cells || []) : [];
         const zeitText = cells[0] ? prdrNormalisiereText(ereignisOriginaltext(cells[0])) : '';
-        if (cells.length < 4 || !cells[2].contains(link)
+        const subjectCell = link.closest('td');
+        const subjectIndex = cells.indexOf(subjectCell);
+        if (cells.length < 4 || subjectIndex < 2 || subjectIndex >= cells.length - 1
             || !/\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2}:\d{2}/.test(zeitText)) return {};
         const ort = Array.from(cells[1].querySelectorAll('div')).reverse().find(node=>ereignisPosition(node.textContent)) || cells[1];
         const ortText = ort ? prdrNormalisiereText(ort.textContent) : '';
@@ -525,7 +527,7 @@
             && sender==='Forschungszentrum' && Boolean(position);
         const exdrZiel = /^Neues System erforscht(?:!|$)/i.test(subject)
             && /^Abt\.\s*Aufklärung$/i.test(sender)
-            ? hasaExdrZielAusText(ereignisOriginaltext(cells[2])) : null;
+            ? hasaExdrZielAusText(ereignisOriginaltext(subjectCell)) : null;
         return { subject: subject, position: position, exdrZiel,
             positionName: name || null, reportedTimeText: zeitText,
             systemEvent: link.classList.contains('MessageReportEvent') || researchNotice || (sender==='Energiebehörde' && Boolean(position) && ['Atommüll wird gelagert','Atommüll in der Sonne entsorgt','Atommüll versteckt','Entsorgungsrakete abgestürzt'].includes(subject)) };
@@ -1082,6 +1084,7 @@
     const HASA_EVENT_API = 'https://hasa.li/api/event-record.php';
     const HASA_PRODUCTION_API = 'https://hasa.li/api/production-samples.php';
     const HASA_EVENT_LIST = 'https://hasa.li/api/events.php';
+    const HASA_REPORT_ARCHIVE = 'https://hasa.li/api/report-archive.php';
     const STORAGE_PRODUCTION_TRACKER = 'hasa_production_tracker_v1_' + HASA_RUNDE_SCHLUESSEL;
     const STORAGE_PRODUCTION_SAMPLES = 'hasa_production_samples_v1_' + HASA_RUNDE_SCHLUESSEL;
     let HAA_EVENT_SYNC_BUSY = false;
@@ -1094,25 +1097,40 @@
     const HAA_GAME_SLOT_TITLES = new Map();
     const HAA_RATE_MARKS = new Set();
 
+    function hasaEventBerichtstext(e) {
+        const sichtungen = e.observations || [];
+        for (let i = sichtungen.length - 1; i >= 0; i--) {
+            const sichtung = sichtungen[i];
+            if (sichtung.kind === 'report' && sichtung.rawText?.trim()) return sichtung.rawText;
+        }
+        return '';
+    }
+
     function hasaEventPayload(e) {
-        const reports = (e.observations || []).filter(function (s) { return s.kind === 'report'; });
         const first = (e.observations || [])[0];
         return { round: e.round, expected_user_id: Number(e.ownerId), message_id: e.messageId,
             subject: e.subject || e.eventType || 'Unbekannte Meldung', event_type: e.eventType || null,
             system_event: Boolean(e.systemEvent), position: e.position || null, planet_name: e.planetName || null,
             reported_time_text: e.reportedTimeText || (first && first.reportedTimeText) || null,
-            captured_at: e.firstCapturedAt, details: (reports.length ? reports[reports.length - 1].rawText : '')
+            captured_at: e.firstCapturedAt, details: hasaEventBerichtstext(e)
                 + ((e.stateComparisons||[]).length ? '\n\n[HASA Zustandsvergleich]\n'+e.stateComparisons.join('\n') : '') || null };
     }
 
     function hasaEventRevision(e) { return prdrHash(JSON.stringify(hasaEventPayload(e))); }
 
     function hasaEventServerBestaetigt(e) {
-        if (!e || !e.serverStoredAt || e.serverRevision !== hasaEventRevision(e)) return false;
+        if (!e || !e.serverStoredAt || !hasaEventBerichtstext(e) || e.serverRevision !== hasaEventRevision(e)) return false;
         if (/Planet Prospektiert/i.test(e.subject || e.eventType || '')) {
             return (laden(STORAGE_PRDR_BERICHTE, []) || []).some(function (p) { return p.messageId === e.messageId && p.serverUploadedAt; });
         }
         return true;
+    }
+
+    function hasaBerichtsarchivUrl(nachricht) {
+        const url = new URL(HASA_REPORT_ARCHIVE);
+        url.searchParams.set('round', String(HASA_RUNDE));
+        if (nachricht) url.searchParams.set('message', nachricht);
+        return url.href;
     }
 
     function planeHasaEventSync() {
@@ -1324,8 +1342,11 @@
                 const address = ereignisNachrichtenUrl(link.getAttribute('href'), doc.location.href);
                 if (!address || link.closest('.MessageTableNavigation')
                     || !ereignisZeilenMeta(link).subject || !ereignisIstSpieltext(link, false)) return;
-                const cells = link.closest('tr').cells;
-                const img = cells[3] && cells[3].querySelector('img.MessageButtons, img[src*="messages_empty"]');
+                const cells = Array.from(link.closest('tr').cells);
+                const actions = cells.slice(cells.indexOf(link.closest('td')) + 1).find(function (cell) {
+                    return cell.querySelector('img[src*="messages_empty"]');
+                });
+                const img = actions?.querySelector('img[src*="messages_empty"]');
                 if (!img || !/messages_empty/i.test(img.getAttribute('src') || '')) return;
                 seen.add(img);
                 if (!HAA_GAME_SLOT_TITLES.has(img)) HAA_GAME_SLOT_TITLES.set(img,img.title);
@@ -1335,14 +1356,20 @@
                     eligible.add(img);
                     let mark = HAA_GAME_MARKS.get(img);
                     if (!mark) {
-                        const span = doc.createElement('span'); span.textContent = '✓'; span.className = 'haa-stored-mark';
-                        span.setAttribute('role','img'); span.setAttribute('aria-label','In MariaDB gespeichert');
+                        const span = doc.createElement('a'); span.textContent = '✓'; span.className = 'haa-stored-mark';
+                        span.href = hasaBerichtsarchivUrl(address.messageId);
+                        span.target = '_blank'; span.rel = 'noopener noreferrer';
+                        span.setAttribute('aria-label','Gespeicherten Bericht in HASA öffnen');
                         span.style.cssText = 'display:inline-block;width:19px;height:21px;line-height:21px;text-align:center;color:#35df69;font-weight:bold;font-size:12px;vertical-align:middle;';
                         mark = { span: span, display: img.style.display, title: HAA_GAME_SLOT_TITLES.get(img) };
                         HAA_GAME_MARKS.set(img,mark); img.before(span); img.style.display='none';
                     }
-                    mark.span.title = 'Titel, Zeit und Berichtsort in MariaDB gespeichert' + (hasaEventPayload(e).details ? ' · Berichttext ebenfalls gespeichert' : '');
-                } else if (owner) img.title = 'Noch nicht vom Server bestätigt' + (HAA_EVENT_SYNC_ERROR ? ' · Anmeldung/Serververbindung prüfen' : '');
+                    mark.span.title = 'Berichtstext gesichert · in HASA öffnen';
+                } else if (owner) {
+                    img.title = e && !hasaEventBerichtstext(e)
+                        ? 'Bericht zum Sichern des Textes im Spiel öffnen'
+                        : 'Berichtstext noch nicht vom Server bestätigt' + (HAA_EVENT_SYNC_ERROR ? ' · Anmeldung/Serververbindung prüfen' : '');
+                }
             });
         });
         for (const [img, mark] of HAA_GAME_MARKS) if (!eligible.has(img)) {
@@ -2647,6 +2674,10 @@
             const button=document.getElementById(eintrag[0]);
             if(button)button.onclick=function(){window.open(HASA_EVENT_LIST+'?view='+eintrag[1]+'&round='+HASA_RUNDE,'_blank','noopener');};
         });
+        const berichtsarchiv = document.getElementById('haa-berichtsarchiv');
+        if (berichtsarchiv) berichtsarchiv.onclick = function () {
+            window.open(hasaBerichtsarchivUrl(), '_blank', 'noopener');
+        };
         const adressbuch=document.getElementById('haa-adressbuch');
         if(adressbuch)adressbuch.onclick=function(){window.open(HASA_ADDRESS_API+'?round='+HASA_RUNDE,'_blank','noopener');};
         const datenbank = document.getElementById('haa-galascan-datenbank');
@@ -2759,6 +2790,7 @@
             + '<div aria-label="HASA-Listen" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">'
             + '<button id="haa-galascan-datenbank" type="button">Galaxiedatenbank</button>'
             + '<button id="haa-events-scans" type="button">Ereignisse und Scans</button>'
+            + '<button id="haa-berichtsarchiv" type="button">Gesicherte Berichte</button>'
             + '<button id="haa-ressourcen" type="button">Ressourcen und Produktion</button>'
             + '<button id="haa-kampfbericht" type="button">Kampfberichte</button>'
             + '<button id="haa-adressbuch" type="button">Adressbuch</button>'

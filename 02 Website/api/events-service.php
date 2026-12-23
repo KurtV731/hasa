@@ -346,6 +346,14 @@ function hasaAsfiRecord(PDO $pdo, int $planetId, string $type, ?string $name, ?s
     }
 }
 
+function hasaArchivedReportText(?string $details): string
+{
+    $details = trim($details ?? '');
+    $comparison = '[HASA Zustandsvergleich]';
+    if (str_starts_with($details, $comparison)) return '';
+    return explode("\n\n".$comparison."\n", $details, 2)[0];
+}
+
 function hasaStoreEvent(PDO $pdo, array $user, array $input): array
 {
     $round=hasaRound($input['round'] ?? null,true);
@@ -363,7 +371,7 @@ function hasaStoreEvent(PDO $pdo, array $user, array $input): array
     $pdo->beginTransaction();
     try {
         hasaEventLockUser($pdo,$user);
-        $q=$pdo->prepare('SELECT id,identity_hash,subject,galaxy_number,system_number,orbit_position,reported_game_time FROM hasa_event_reports WHERE owner_user_id=? AND round_number=? AND message_id=? FOR UPDATE');$q->execute([(int)$user['id'],$round,$message]);$old=$q->fetch();
+        $q=$pdo->prepare('SELECT id,identity_hash,subject,galaxy_number,system_number,orbit_position,reported_game_time,details_text FROM hasa_event_reports WHERE owner_user_id=? AND round_number=? AND message_id=? FOR UPDATE');$q->execute([(int)$user['id'],$round,$message]);$old=$q->fetch();
         if ($old && !hash_equals($old['identity_hash'],$identity)) {
             $canonical=hasaCanonicalBreakthroughSubject($old['subject']);
             $oldPosition=$old['galaxy_number']===null?null:['galaxy'=>(int)$old['galaxy_number'],'system'=>(int)$old['system_number'],'orbit'=>(int)$old['orbit_position']];
@@ -372,6 +380,14 @@ function hasaStoreEvent(PDO $pdo, array $user, array $input): array
         }
         if ($old) {
             $id=(int)$old['id'];
+            // Ein später erfasster Zustandsvergleich kann den Originaltext ergänzen.
+            if ($details!==null && hasaArchivedReportText($details)==='') {
+                $original=hasaArchivedReportText($old['details_text']);
+                if ($original!=='') {
+                    $merged=$original."\n\n".$details;
+                    $details=mb_strlen($merged,'UTF-8')<=60000?$merged:null;
+                }
+            }
             $q=$pdo->prepare('UPDATE hasa_event_reports SET details_text=COALESCE(?,details_text),event_type=COALESCE(?,event_type),system_event=GREATEST(system_event,?),subject=?,identity_hash=? WHERE id=?');
             $q->execute([$details,$type,$systemEvent?1:0,$subject,$identity,$id]);
         } else {
