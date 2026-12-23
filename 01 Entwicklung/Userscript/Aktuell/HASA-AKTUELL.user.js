@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.12
+// @version      1.4.0-alpha.13
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -226,8 +226,8 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 12';
-    const HASA_BUILD_LABEL = '1.4.0-alpha12-flottenkapazitaet';
+    const HASA_VERSION = '1.4.0 Alpha 13';
+    const HASA_BUILD_LABEL = '1.4.0-alpha13-flottenstatus';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
     // Die MariaDB und sämtliche Schreibendpunkte trennen Runde 7 und 8 jetzt
@@ -5656,6 +5656,138 @@ return box;
         { id: 'COMMUNICATIONTECH', name: 'Kommunikationstechnik', type: 'research', max: 31 }
     ];
     const HASA_FLOTTENZAHL = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
+    const HASA_FLOTTEN_IST_ZAHL = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const HASA_FLOTTENSTATUS_NACHRICHT = 'hasa-flottenstatus-v1';
+
+    function parseHasaFlottenwert(wert) {
+        return /^\d{1,6}(?:[.,]\d{1,2})?$/.test(wert) ? Number(wert.replace(',', '.')) : null;
+    }
+
+    function leseHasaFlottenstatus(doc) {
+        for (const tabelle of doc.querySelectorAll('table')) {
+            const zeilen = Array.from(tabelle.rows);
+            const kopf = zeilen.findIndex(zeile => /^Gebäudeklasse\s*\/\s*Stufe$/i.test(text(zeile.cells[0])));
+            if (kopf < 0) continue;
+            const flotte = Array.from(zeilen[kopf].cells).findIndex(zelle => /^Flotten$/i.test(text(zelle)));
+            if (flotte < 1) continue;
+            const gebaeude = { SPACESTATION: 0, SPACEPORT: 0 };
+            const gesehen = new Set();
+            for (const zeile of zeilen.slice(kopf + 1)) {
+                const titel = text(zeile.cells[0]);
+                if (!titel) continue;
+                const anzahl = parseHasaFlottenwert(text(zeile.cells[flotte]));
+                if (/^Summe$/i.test(titel)) {
+                    if (anzahl !== null) return { anzahl, gebaeude };
+                    break;
+                }
+                const eintrag = titel.match(/^([A-Z][A-Z0-9_-]*)\s+(\d{1,3})$/i);
+                if (!eintrag || anzahl === null) break;
+                const id = eintrag[1].toUpperCase();
+                if (!Object.hasOwn(gebaeude, id)) continue;
+                if (gesehen.has(id)) break;
+                gesehen.add(id);
+                gebaeude[id] = Number(eintrag[2]);
+            }
+        }
+        return null;
+    }
+
+    function hasaFlottenPlanetKennung(doc) {
+        const auswahl = doc.querySelector('select.PlanetSelectBox');
+        const id = auswahl && String(auswahl.value || '').trim();
+        if (id) return 'id:' + id;
+        const name = hasaFlottenPlanetname(doc);
+        return name ? 'name:' + name : '';
+    }
+
+    function hasaFlottenPlanetname(doc) {
+        return text(doc.querySelector('.ResPlanetName') || doc.querySelector('select.PlanetSelectBox')?.selectedOptions?.[0]);
+    }
+
+    function installiereHasaFlottenstatistik() {
+        const opener = window.opener;
+        let spielseite, planet, planetname;
+        try {
+            if (opener?.location.pathname !== '/game/main/main.php') return;
+            spielseite = opener.document;
+            planet = hasaFlottenPlanetKennung(spielseite);
+            planetname = hasaFlottenPlanetname(spielseite);
+        } catch (_) { return; }
+        if (!planet) return;
+        let zuletzt = '';
+        const timer = setInterval(function () {
+            // Ein stehen gebliebenes Statistikfenster darf keine Werte nach einem Planetenwechsel übernehmen.
+            try {
+                if (opener.closed || opener.document !== spielseite || hasaFlottenPlanetKennung(spielseite) !== planet) {
+                    clearInterval(timer);
+                    return;
+                }
+                const docs = hasaAddressDocuments();
+                const planetImStatus = docs.map(hasaFlottenPlanetKennung).filter(Boolean);
+                if (planetImStatus.some(kennung => kennung.startsWith(planet.split(':', 1)[0] + ':') && kennung !== planet)) return;
+                if (planetname && docs.map(hasaFlottenPlanetname).some(name => name && name !== planetname)) return;
+                let beobachtung = null;
+                for (const doc of docs) {
+                    beobachtung = leseHasaFlottenstatus(doc);
+                    if (beobachtung) break;
+                }
+                if (!beobachtung) {
+                    zuletzt = '';
+                    return;
+                }
+                const fingerabdruck = JSON.stringify(beobachtung);
+                if (fingerabdruck === zuletzt) return;
+                zuletzt = fingerabdruck;
+                opener.postMessage({ typ: HASA_FLOTTENSTATUS_NACHRICHT, planet, ...beobachtung }, window.location.origin);
+            } catch (_) { clearInterval(timer); }
+        }, 750);
+    }
+
+    function leseHasaFlottenIstwert(planetKey) {
+        if (!planetKey) return null;
+        try { return JSON.parse(sessionStorage.getItem('hasa_flottenstatus_' + planetKey)); }
+        catch (_) { return null; }
+    }
+
+    function speichereHasaFlottenIstwert(planetKey, anzahl, gebaeude = null) {
+        if (!planetKey || !Number.isFinite(anzahl) || anzahl < 0 || anzahl > 999999) return false;
+        const stand = leseFlottenkapazitaetsstufen();
+        for (const objekt of HASA_FLOTTENSTUFEN) {
+            if (!gebaeude || objekt.type !== 'building') continue;
+            const stufe = gebaeude[objekt.id];
+            if (!Number.isInteger(stufe) || stufe < 0 || stufe > objekt.max) return false;
+            stand[objekt.id] = stufe;
+        }
+        try {
+            sessionStorage.setItem('hasa_flottenstatus_' + planetKey, JSON.stringify({
+                anzahl, gebaeude, stand, um: Date.now()
+            }));
+        } catch (_) { return false; }
+        return true;
+    }
+
+    function empfangeHasaFlottenstatistik(ereignis) {
+        const daten = ereignis.data;
+        if (ereignis.origin !== window.location.origin || daten?.typ !== HASA_FLOTTENSTATUS_NACHRICHT
+            || !istHasaFuerSitzungAktiv() || !daten.planet || daten.planet !== hasaFlottenPlanetKennung(document)) return;
+        try {
+            if (ereignis.source?.opener !== window || !ereignis.source.location.pathname.startsWith('/game/stat/')
+                || !daten.gebaeude || !speichereHasaFlottenIstwert(techTreeGebaeudeSpeicherKey(), daten.anzahl, daten.gebaeude)) return;
+        } catch (_) { return; }
+        // Nur die Karte neu lesen, damit Auswahl, Scrollposition und Planerliste stehen bleiben.
+        const karte = document.getElementById('haa-flottenkapazitaet');
+        if (karte) {
+            const offen = karte.querySelector('details').open;
+            const vorschau = Array.from(karte.querySelectorAll('input')).filter(feld => feld.value !== feld.defaultValue)
+                .map(feld => [feld.id, feld.value]);
+            const fokus = karte.contains(document.activeElement) ? document.activeElement.id : '';
+            karte.outerHTML = baueFlottenkapazitaetHtml();
+            document.querySelector('#haa-flottenkapazitaet details').open = offen;
+            for (const [id, wert] of vorschau) document.getElementById(id).value = wert;
+            verbindeFlottenkapazitaet();
+            if (fokus) document.getElementById(fokus)?.focus({ preventScroll: true });
+        }
+    }
 
     function berechneFlottenkapazitaet(stufen) {
         let basis = 0;
@@ -5696,8 +5828,18 @@ return box;
 
     function baueFlottenkapazitaetHtml() {
         const stufen = leseFlottenkapazitaetsstufen();
-        const planet = techTreeGebaeudeSpeicherKey()
+        const planetKey = techTreeGebaeudeSpeicherKey();
+        const planet = planetKey
             ? text(document.querySelector('.ResPlanetName')) || findeAktuellenPlanetennamen() : '';
+        const ist = leseHasaFlottenIstwert(planetKey);
+        if (ist?.gebaeude) {
+            for (const objekt of HASA_FLOTTENSTUFEN.filter(eintrag => eintrag.type === 'building')) {
+                const gelesen = ermittleErfuellungsstand({ ...objekt, level: 1 });
+                if (stufen[objekt.id] === null || (gelesen.seenAt ?? 0) <= ist.um) stufen[objekt.id] = ist.gebaeude[objekt.id];
+            }
+        }
+        const istPasst = ist && HASA_FLOTTENSTUFEN.every(({ id }) =>
+            ist.stand[id] === null || stufen[id] === null || ist.stand[id] === stufen[id]);
         const felder = HASA_FLOTTENSTUFEN.map(function (objekt) {
             const id = 'haa-flottenstufe-' + objekt.id;
             return '<tr><th scope="row"><label for="' + id + '">' + objekt.name + '</label></th>'
@@ -5709,14 +5851,16 @@ return box;
             + '<div style="padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">'
             + '<div><strong id="haa-flottenkapazitaet-titel" style="color:#d7f0f3;">Flottenkapazität</strong>'
             + '<div style="font-size:11px;color:#c6d9df;">' + esc(planet || 'Aktueller Planet nicht erkannt') + '</div></div>'
-            + '<div role="status" style="text-align:right;"><strong data-flottenkapazitaet-wert style="font-size:20px;color:#a6eaf0;">–</strong>'
+            + '<div role="status" style="text-align:right;"><strong data-flottenkapazitaet-wert data-ist="' + (istPasst ? esc(ist.anzahl) : '') + '" data-ist-quelle="' + (istPasst && ist.gebaeude ? 'Gebäudestatus' : 'Spielwert eingetragen') + '" style="font-size:20px;color:#a6eaf0;">–</strong>'
             + ' <span style="font-size:11px;color:#c6d9df;">/ 84 Flotten</span><div data-flottenkapazitaet-status style="font-size:11px;color:#c6d9df;"></div></div></div>'
             + '<details style="border-top:1px solid #40646b;"><summary style="padding:5px 10px;cursor:pointer;color:#d7f0f3;">Stufen &amp; Ausbau vergleichen</summary>'
             + '<div style="padding:0 10px 8px;overflow-x:auto;"><table style="width:100%;border-spacing:4px;text-align:left;">'
-            + '<thead style="color:#c6d9df;"><tr><th scope="col">Gebäude / Forschung</th><th scope="col">Stufe</th><th scope="col">Nächster Zuwachs</th></tr></thead><tbody>'
+            + '<thead style="color:#c6d9df;"><tr><th scope="col">Gebäude / Forschung</th><th scope="col">Stufe</th><th scope="col">Zuwachs laut Formel</th></tr></thead><tbody>'
             + felder + '</tbody></table><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;">'
             + '<button type="button" data-flottenkapazitaet-reset>Ist-Stand übernehmen</button>'
-            + '<button type="button" data-flottenkapazitaet-maximum>Ausbau für 84 Flotten</button></div>'
+            + '<button type="button" data-flottenkapazitaet-maximum>Ausbau für 84 Flotten</button>'
+            + (planetKey ? '<button type="button" data-flottenkapazitaet-ist>Spielwert eintragen</button>' : '') + '</div>'
+            + '<p data-flottenkapazitaet-abgleich hidden style="font-size:11px;color:#c6d9df;margin:7px 0 0;"></p>'
             + '<p style="font-size:11px;color:#c6d9df;margin:7px 0 0;">Raumstation und Raumhafen ergeben den Basiswert. Ab Stufe 2 bringt jede Forschungsstufe zusätzlich 1/15 des Basiswerts.</p>'
             + '</div></details></section>';
     }
@@ -5731,14 +5875,27 @@ return box;
         }));
         const wert = karte.querySelector('[data-flottenkapazitaet-wert]');
         const status = karte.querySelector('[data-flottenkapazitaet-status]');
+        const abgleich = karte.querySelector('[data-flottenkapazitaet-abgleich]');
         function aktualisieren() {
             const stufen = Object.fromEntries(zeilen.map(({ objekt, feld }) => [
                 objekt.id, feld.value === '' || !feld.validity.valid ? null : feld.valueAsNumber
             ]));
-            const ergebnis = berechneFlottenkapazitaet(stufen);
+            const planstufen = { ...stufen };
+            const luecken = HASA_FLOTTENSTUFEN.filter(({ type, id }) => type === 'building' && stufen[id] === null);
+            const hatGebaeude = luecken.length < 2;
+            for (const { id } of luecken) planstufen[id] = 0;
+            const ungueltig = zeilen.some(({ feld }) => !feld.validity.valid);
+            const ergebnis = hatGebaeude && !ungueltig ? berechneFlottenkapazitaet(planstufen) : null;
             const vorschau = zeilen.some(({ feld }) => feld.value !== feld.defaultValue);
-            wert.textContent = ergebnis ? HASA_FLOTTENZAHL.format(ergebnis.fuenfzehntel / 15) : '–';
-            status.textContent = ergebnis ? (vorschau ? 'Vorschau' : 'Aktueller Stand') + ' · Basis ' + ergebnis.basis : 'Stufen im Spiel lesen oder eintragen';
+            const spielwert = !vorschau && wert.dataset.ist !== '' ? Number(wert.dataset.ist) : null;
+            wert.textContent = spielwert !== null ? HASA_FLOTTEN_IST_ZAHL.format(spielwert)
+                : ergebnis ? (luecken.length ? '≥ ' : '') + HASA_FLOTTENZAHL.format(ergebnis.fuenfzehntel / 15) : '–';
+            status.textContent = spielwert !== null ? 'Ist-Wert · ' + wert.dataset.istQuelle
+                : ergebnis ? (vorschau ? 'Vorschau' : 'Berechnet') + (luecken.length ? ' · ' + luecken[0].name + ' fehlt im Datenstand' : ' · Basis ' + ergebnis.basis)
+                    : ungueltig ? 'Stufenbereich prüfen' : 'Gebäudestatus → Flotte öffnen oder Stufen eintragen';
+            const formelwert = ergebnis ? HASA_FLOTTEN_IST_ZAHL.format(ergebnis.fuenfzehntel / 15) : '';
+            abgleich.hidden = spielwert === null || luecken.length > 0 || !ergebnis || formelwert === wert.textContent;
+            abgleich.textContent = abgleich.hidden ? '' : 'Bei diesen Stufen ergibt die Ausbauformel ' + formelwert + '. Oben steht der Spielwert.';
             for (const { objekt, naechste } of zeilen) {
                 const stufe = stufen[objekt.id];
                 const ziel = naechsteWirksameFlottenstufe(objekt, stufe);
@@ -5746,7 +5903,7 @@ return box;
                     naechste.textContent = stufe === null ? '–' : 'Kein weiterer Zuwachs';
                     continue;
                 }
-                const nachAusbau = ergebnis && berechneFlottenkapazitaet({ ...stufen, [objekt.id]: ziel });
+                const nachAusbau = ergebnis && berechneFlottenkapazitaet({ ...planstufen, [objekt.id]: ziel });
                 const diff = nachAusbau ? nachAusbau.fuenfzehntel - ergebnis.fuenfzehntel : null;
                 naechste.textContent = diff === 0 ? 'Gebäudebasis fehlt'
                     : 'Stufe ' + ziel + (diff === null ? '' : ' · +' + HASA_FLOTTENZAHL.format(diff / 15));
@@ -5761,6 +5918,20 @@ return box;
             for (const { objekt, feld } of zeilen) {
                 feld.value = objekt.schwellen?.[objekt.schwellen.length - 1][0] ?? objekt.max;
             }
+            aktualisieren();
+        };
+        const spielwertKnopf = karte.querySelector('[data-flottenkapazitaet-ist]');
+        if (spielwertKnopf) spielwertKnopf.onclick = function () {
+            const eingabe = window.prompt('Summe aus Gebäudestatus → Flotte', wert.dataset.ist.replace('.', ','));
+            if (eingabe === null) return;
+            const anzahl = parseHasaFlottenwert(eingabe.trim());
+            if (anzahl === null || !speichereHasaFlottenIstwert(techTreeGebaeudeSpeicherKey(), anzahl)) {
+                window.alert('Bitte einen gültigen Flottenwert eingeben, zum Beispiel 2,60.');
+                return;
+            }
+            wert.dataset.ist = String(anzahl);
+            wert.dataset.istQuelle = 'Spielwert eingetragen';
+            for (const { feld } of zeilen) feld.value = feld.defaultValue;
             aktualisieren();
         };
         aktualisieren();
@@ -9078,8 +9249,11 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
 
     if(location.pathname.startsWith('/game/stat/')){
         // Passive statistics reader only. Never inserts the full game overlay here.
-        setTimeout(installiereHasaAdressbuch,1000);return;
+        setTimeout(installiereHasaAdressbuch,1000);
+        installiereHasaFlottenstatistik();
+        return;
     }
+    window.addEventListener('message', empfangeHasaFlottenstatistik);
     window.addEventListener('resize', halteHasaFensterSichtbar);
     window.addEventListener('load', starteSicher);
     setTimeout(starteSicher, 800);
