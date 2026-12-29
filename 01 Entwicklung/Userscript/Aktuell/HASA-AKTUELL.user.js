@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.16
+// @version      1.4.0-alpha.17
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -226,8 +226,8 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 16';
-    const HASA_BUILD_LABEL = '1.4.0-alpha16-exdr-lampenposition';
+    const HASA_VERSION = '1.4.0 Alpha 17';
+    const HASA_BUILD_LABEL = '1.4.0-alpha17-exdr-lampenspalt';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
     // Die MariaDB und sämtliche Schreibendpunkte trennen Runde 7 und 8 jetzt
@@ -2527,6 +2527,8 @@
             + '.haa-exdr-lampe{display:inline-block;box-sizing:border-box;width:.82em;height:.82em;margin:0 .5em 0 .12em;'
             + 'vertical-align:middle;border:2px solid #e0e6ee;border-radius:50%;background:#344150;box-shadow:0 0 0 1px #243143}'
             + '.haa-exdr-lampe[data-hell="true"]{border:1px solid #18291b;background:#92fa55;box-shadow:0 0 0 1px #c5fdb0}'
+            + '.OrbitTable :is(td,th):has(>#haa-exdr-galaxielampe){position:relative}'
+            + '.OrbitTable :is(td,th)>#haa-exdr-galaxielampe{position:absolute;inset-inline-start:.35em;top:50%;transform:translateY(-50%);margin:0}'
             + '.haa-exdr-wiederflug{margin:.4em 0;color:#e0e6ee}'
             + '.haa-exdr-wiederflug a{display:inline-block;padding:.2em .55em;border:1px solid #687386;border-radius:.25em;background:#344150;color:#dcecff;font-weight:600}'
             + '.haa-exdr-archiv{max-width:42rem;margin:.5em 0;padding:.6em;border:1px solid #687386;background:#292d35;color:#c6cbd3}'
