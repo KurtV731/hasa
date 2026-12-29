@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.14
+// @version      1.4.0-alpha.15
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -226,8 +226,8 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 14';
-    const HASA_BUILD_LABEL = '1.4.0-alpha14-flottenhinweis';
+    const HASA_VERSION = '1.4.0 Alpha 15';
+    const HASA_BUILD_LABEL = '1.4.0-alpha15-exdr-wiederflug';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
     // Die MariaDB und sämtliche Schreibendpunkte trennen Runde 7 und 8 jetzt
@@ -404,10 +404,10 @@
     function hasaFremdeDomAenderung(record) {
         const node = record.target;
         const el = node && (node.nodeType === 1 ? node : node.parentElement);
-        if (el?.closest?.('#haa-box, .haa-exdr-lampe, .haa-exdr-archiv')) return false;
+        if (el?.closest?.('#haa-box, .haa-exdr-lampe, .haa-exdr-archiv, .haa-exdr-wiederflug')) return false;
         // Insertion/removal of the overlay targets body, so inspect the changed nodes too.
         const changed = [...(record.addedNodes || []), ...(record.removedNodes || [])];
-        return !changed.length || changed.some(n => !n.matches?.('#haa-box, #haa-box *, .haa-exdr-lampe, .haa-exdr-archiv'));
+        return !changed.length || changed.some(n => !n.matches?.('#haa-box, #haa-box *, .haa-exdr-lampe, .haa-exdr-archiv, .haa-exdr-wiederflug'));
     }
     // HAA_IDLE_BEGIN: nonurgent jobs yield between small work units; alarms never use this queue.
     const HAA_HINTERGRUND_JOBS = new Map();
@@ -2245,7 +2245,8 @@
                 && !zellen.some(zelle => zelle.textContent.trim() === 'Herrscher'))) continue;
             const symbol = planet.previousElementSibling;
             if (symbol && !symbol.textContent.trim()
-                && !symbol.querySelector('a, button, input, select, img, svg, [role="button"]')) {
+                && !symbol.matches('[onclick], [tabindex], [role="button"], [role="link"]')
+                && !symbol.querySelector('a, button, input, select, img, svg, [onclick], [tabindex], [role="button"], [role="link"]')) {
                 return { element: symbol, zentriert: true };
             }
             return { element: planet, zentriert: false };
@@ -2254,10 +2255,47 @@
         return { element: document.querySelector('.GalaxyContainerHeadText'), zentriert: false };
     }
 
+    function aktualisiereHasaExdrWiederflug(scan, info) {
+        const bisher = document.getElementById('haa-exdr-wiederflug');
+        const koordinate = scan.galaxy + ':' + scan.system;
+        const anbieten = scan.state === 'not_explored'
+            || (scan.state === 'visible' && info?.ankunft && !info.beleuchtet);
+        const galaxiesteuerung = document.getElementById('GalaxyContainerBodyBox');
+        if (!anbieten || !galaxiesteuerung) {
+            bisher?.remove();
+            return;
+        }
+        if (bisher?.dataset.system === koordinate && bisher.nextElementSibling === galaxiesteuerung) return;
+        bisher?.remove();
+        const leiste = document.createElement('div');
+        leiste.id = 'haa-exdr-wiederflug';
+        leiste.className = 'haa-exdr-wiederflug';
+        leiste.dataset.system = koordinate;
+        const link = document.createElement('a');
+        link.href = '/game/main/main.php?cmd=fleet#hasa-exdr-ziel=' + koordinate;
+        link.textContent = 'Flotte öffnen';
+        leiste.append('Erkundungsziel ' + koordinate + ' · ', link);
+        galaxiesteuerung.before(leiste);
+    }
+
+    function leseHasaExdrFlottenziel() {
+        if (new URLSearchParams(location.search).get('cmd') !== 'fleet') return '';
+        return location.hash.match(/^#hasa-exdr-ziel=(\d{1,3}:\d{1,5})$/)?.[1] || '';
+    }
+
     function aktualisiereHasaExdrAnsicht(scan) {
+        if (scan.state === 'galaxy_pending') {
+            const koordinate = scan.galaxy + ':' + scan.system;
+            for (const id of ['haa-exdr-galaxielampe', 'haa-exdr-wiederflug', 'haa-exdr-archiv']) {
+                const element = document.getElementById(id);
+                if (element && element.dataset.system !== koordinate) element.remove();
+            }
+            return;
+        }
         const info = leseHasaExdrSystem(scan);
         if (info) speichereHasaExdrSichtung(scan, info);
         else HAA_EXDR_SICHTUNG = { id: null, element: null, zeit: Date.now() };
+        aktualisiereHasaExdrWiederflug(scan, info);
 
         let lampe = document.getElementById('haa-exdr-galaxielampe');
         if (scan.state === 'visible' && info?.ankunft) {
@@ -2269,6 +2307,7 @@
                 element.prepend(lampe);
             }
             if (lampe) {
+                lampe.dataset.system = scan.galaxy + ':' + scan.system;
                 lampe.toggleAttribute('data-zentriert', zentriert);
                 if (lampe.dataset.hell !== String(info.beleuchtet)) setzeHasaExdrLampe(lampe, info.beleuchtet);
             }
@@ -2277,24 +2316,20 @@
         }
 
         const archiv = document.getElementById('haa-exdr-archiv');
-        const zeigeArchiv = scan.state === 'not_explored' && (info?.ankunft || info?.stand);
+        // Außerhalb des Spielformulars einfügen, damit kein Archiv die native Kopfzeile überdeckt.
+        const galaxiesteuerung = document.getElementById('GalaxyContainerBodyBox');
+        const zeigeArchiv = galaxiesteuerung && scan.state === 'not_explored' && (info?.ankunft || info?.stand);
         if (zeigeArchiv && !info.stand) ladeHasaExdrEigenenArchivstand(scan, info);
         const ansicht = zeigeArchiv ? info.key + ':' + (info.stand?.zeit || 0) + ':' + (info.ankunft?.zeit || 0) : '';
-        if (archiv?.dataset.schluessel === ansicht) return;
+        if (archiv?.dataset.schluessel === ansicht && archiv.previousElementSibling === galaxiesteuerung) return;
         archiv?.remove();
         if (!zeigeArchiv) return;
-
-        const keinZugriff = new RegExp('System\\s+' + scan.galaxy + '\\s*:\\s*' + scan.system
-            + '\\s+wurde\\s+noch\\s+nicht\\s+erforscht', 'i');
-        const hinweis = Array.from(document.querySelectorAll('td, p, div, span')).reverse().find(node =>
-            !node.closest('#haa-box, .MessageContainer') && node.textContent.length < 240
-            && keinZugriff.test(node.textContent) && ereignisIstSpieltext(node, false));
-        if (!hinweis) return;
 
         const panel = document.createElement('section');
         panel.id = 'haa-exdr-archiv';
         panel.className = 'haa-exdr-archiv';
         panel.dataset.schluessel = ansicht;
+        panel.dataset.system = scan.galaxy + ':' + scan.system;
         const stand = info.stand?.scan;
         const ueberschrift = document.createElement('strong');
         const name = stand?.systemName || info.ankunft?.name || '';
@@ -2307,22 +2342,22 @@
             : ' · noch keine Planetenansicht gespeichert');
         panel.append(status);
         if (stand) panel.insertAdjacentHTML('beforeend', baueHasaGalascannerTabelle(stand, hasaPrdrMarkenJeOrbit(stand), false));
-        if (hinweis.matches('td')) hinweis.append(panel);
-        else if (hinweis.matches('span')) (hinweis.closest('td') || hinweis.parentElement).append(panel);
-        else hinweis.after(panel);
+        galaxiesteuerung.after(panel);
     }
 
     function leseGalaxiesystemAusSichtbarerSeite() {
-        const kopfElement = document.querySelector('.GalaxyContainerHeadText');
+        const kopfElement = document.querySelector('#GalaxyContainerBodyBox .GalaxyContainerHeadText')
+            || document.querySelector('.GalaxyContainerHeadText');
         const kopfText = kopfElement ? String(kopfElement.textContent || '').replace(/\s+/g, ' ').trim() : '';
         const kopf = kopfText.match(
             /^(.*?)\s*\(System\s+(\d+)\s*:\s*(\d+)(?:\s+entdeckt\s+durch\s+(.+?))?\s*\)$/i
         );
 
         if (!kopf) {
-            const seitenText = String(document.body ? document.body.textContent : '');
-            const blind = !document.querySelector('.MessageContainer')
-                && seitenText.match(/System\s+(\d+)\s*:\s*(\d+)\s+wurde\s+noch\s+nicht\s+erforscht/i);
+            const sichtbarerKopf = kopfElement && !kopfElement.closest('.MessageContainer')
+                && ereignisIstSpieltext(kopfElement, false);
+            const blind = sichtbarerKopf
+                && kopfText.match(/^System\s+(\d+)\s*:\s*(\d+)\s+wurde\s+noch\s+nicht\s+erforscht[!.]?$/i);
             if (blind) {
                 return {
                     ok: true,
@@ -2345,32 +2380,37 @@
         }
 
         const planeten = [];
-        const tabelle = document.querySelector('table.OrbitTable');
-        if (tabelle) {
-            Array.from(tabelle.rows || []).forEach(function (zeile) {
-                const zellen = Array.from(zeile.cells || []);
-                if (zellen.length < 3) return;
-                const orbitText = String(zellen[0].textContent || '').trim();
-                if (!/^\d+$/.test(orbitText)) return;
-                const orbit = Number(orbitText);
-                if (orbit < 1 || orbit > 255) return;
-
-                const name = String(zellen[2].textContent || '').replace(/\s+/g, ' ').trim();
-                if (!name) return;
-
-                const typHtml = zellen[1].innerHTML || '';
-                const typFund = typHtml.match(/(?:\/planets\/|both_p_type=)([A-Z0-9_]+)/i);
-                const vollstaendig = zellen.length >= 7;
-                planeten.push({
-                    orbit: orbit,
-                    name: name,
-                    type: typFund ? typFund[1].toUpperCase() : 'unknown',
-                    ruler: vollstaendig ? (String(zellen[3].textContent || '').trim() || null) : null,
-                    alliance: vollstaendig ? (String(zellen[4].textContent || '').trim() || null) : null,
-                    status: vollstaendig ? (String(zellen[5].textContent || '').trim() || null) : null
-                });
-            });
+        const tabelle = (kopfElement.closest('#GalaxyContainerBodyBox') || document).querySelector('table.OrbitTable');
+        const zeilen = Array.from(tabelle?.rows || []);
+        if (!tabelle || !ereignisIstSpieltext(kopfElement, false) || !ereignisIstSpieltext(tabelle, false)
+            || !zeilen.some(zeile => zeile.cells.length >= 3 && /^\d+$/.test(text(zeile.cells[0])))) {
+            return { ok: false, state: 'galaxy_pending', safeToStore: false,
+                galaxy: Number(kopf[2]), system: Number(kopf[3]), planets: [],
+                message: 'Horizon lädt die Planetenansicht.' };
         }
+        zeilen.forEach(function (zeile) {
+            const zellen = Array.from(zeile.cells || []);
+            if (zellen.length < 3) return;
+            const orbitText = String(zellen[0].textContent || '').trim();
+            if (!/^\d+$/.test(orbitText)) return;
+            const orbit = Number(orbitText);
+            if (orbit < 1 || orbit > 255) return;
+
+            const name = String(zellen[2].textContent || '').replace(/\s+/g, ' ').trim();
+            if (!name) return;
+
+            const typHtml = zellen[1].innerHTML || '';
+            const typFund = typHtml.match(/(?:\/planets\/|both_p_type=)([A-Z0-9_]+)/i);
+            const vollstaendig = zellen.length >= 7;
+            planeten.push({
+                orbit: orbit,
+                name: name,
+                type: typFund ? typFund[1].toUpperCase() : 'unknown',
+                ruler: vollstaendig ? (String(zellen[3].textContent || '').trim() || null) : null,
+                alliance: vollstaendig ? (String(zellen[4].textContent || '').trim() || null) : null,
+                status: vollstaendig ? (String(zellen[5].textContent || '').trim() || null) : null
+            });
+        });
 
         return {
             ok: true,
@@ -2457,6 +2497,7 @@
         installiereHasaGalaxieMarkenStil();
         aktualisiereHasaExdrAnsicht(system);
         aktualisiereHasaExdrZielliste();
+        if (system.state === 'galaxy_pending') return;
         const tabelle = system.state === 'visible' ? document.querySelector('table.OrbitTable') : null;
         const scanner = document.getElementById('haa-prdr-scanner-tabelle');
         const archiv = document.querySelector('#haa-exdr-archiv table');
@@ -2495,6 +2536,8 @@
             + '.haa-exdr-lampe[data-hell="true"]{border:1px solid #18291b;background:#92fa55;box-shadow:0 0 0 1px #c5fdb0}'
             + '.OrbitTable :is(td,th):has(>#haa-exdr-galaxielampe[data-zentriert]){text-align:center}'
             + '#haa-exdr-galaxielampe[data-zentriert]{margin:0}'
+            + '.haa-exdr-wiederflug{margin:.4em 0;color:#e0e6ee}'
+            + '.haa-exdr-wiederflug a{display:inline-block;padding:.2em .55em;border:1px solid #687386;border-radius:.25em;background:#344150;color:#dcecff;font-weight:600}'
             + '.haa-exdr-archiv{max-width:42rem;margin:.5em 0;padding:.6em;border:1px solid #687386;background:#292d35;color:#c6cbd3}'
             + '.haa-exdr-archiv p{margin:.25em 0 .5em}.haa-exdr-archiv table{font-size:.92em}';
         document.head.appendChild(stil);
@@ -2720,6 +2763,8 @@
     }
 
     function verbindeGalascannerButtons() {
+        const exdrFlottenziel = document.getElementById('haa-exdr-flottenziel');
+        if (exdrFlottenziel) exdrFlottenziel.onfocus = () => exdrFlottenziel.select();
         const magazin = document.getElementById('haa-galaxymag');
         if (magazin) magazin.onclick = oeffneHasaMagazin;
         const listen = document.getElementById('haa-listen');
@@ -2855,6 +2900,9 @@
         html+='<div id="haa-video-erinnerung" role="status"'+(videoErinnerung?'':' hidden')+' style="font-size:12px;white-space:normal;overflow-wrap:anywhere;margin:4px 0 8px;padding:6px;border:1px solid #94752d;border-radius:4px;color:#ffdc85;">'+videoErinnerung+'</div>';
         const anmeldehinweis = HAA_ANMELDEHINWEIS || hasaAnmeldeProblemText();
         if (anmeldehinweis) html += '<div id="haa-anmeldehinweis" role="status" style="font-size:11px;white-space:normal;margin:3px 0 6px;">' + esc(anmeldehinweis) + '</div>';
+        const exdrZiel = leseHasaExdrFlottenziel();
+        if (exdrZiel) html += '<p style="margin:5px 0;"><label for="haa-exdr-flottenziel">Erkundungsziel</label> '
+            + '<input id="haa-exdr-flottenziel" readonly value="' + esc(exdrZiel) + '" style="width:7em;"></p>';
 
         return html;
     }
@@ -9211,7 +9259,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         HAA_EXDR_LISTENANSICHT = null;
         HAA_EXDR_INDEXSTAND = null;
         HAA_EXDR_ARCHIV_ANFRAGEN.clear();
-        document.querySelectorAll('.haa-exdr-lampe, .haa-exdr-archiv').forEach(element => element.remove());
+        document.querySelectorAll('.haa-exdr-lampe, .haa-exdr-archiv, .haa-exdr-wiederflug').forEach(element => element.remove());
         document.getElementById('haa-prdr-symbole-stil')?.remove();
         HAA_START_GELAUFEN = false;
         baueHasaBereitschaft();
