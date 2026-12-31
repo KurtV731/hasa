@@ -275,6 +275,40 @@ function hasaAsfiRecord(PDO $pdo, int $planetId, string $type, ?string $name, ?s
     }
 }
 
+
+/** First observed offer per exchange direction; offers are not completed trades. */
+function hasaTraderOffers(?string $text): array
+{
+    $offers=[];
+    $number="[0-9]+(?:['’.\\x{00A0}\\x{202F} ][0-9]{3})*";
+    $resource='Metall|Minerale?|Treibstoff';
+    $pattern='~^\h*Bis\s+zu\s+('.$number.')\s+('.$resource.')\s+für\s+nur\s+('.$number.')\s+('.$resource.')\s*\.?\h*$~imu';
+    preg_match_all($pattern,$text??'',$matches,PREG_SET_ORDER);
+    foreach($matches as $m){
+        $names=['metall'=>'Metall','mineral'=>'Minerale','minerale'=>'Minerale','treibstoff'=>'Treibstoff'];
+        $receive=$names[strtolower($m[2])];$pay=$names[strtolower($m[4])];
+        $amount=(int)preg_replace('/[^0-9]/','',$m[1]);$cost=(int)preg_replace('/[^0-9]/','',$m[3]);
+        if($receive===$pay || $amount<=0 || $cost<=0)continue;
+        $key=$receive.':'.$pay;
+        if(!isset($offers[$key]))$offers[$key]=['receive'=>$receive,'amount'=>$amount,'pay'=>$pay,'cost'=>$cost];
+    }
+    return $offers;
+}
+
+/** Preserve original known prices if a later view changes or removes an option. */
+function hasaTraderKeepOffers(?string $old,string $new): string
+{
+    $before=hasaTraderOffers($old);$after=hasaTraderOffers($new);
+    foreach($before as $key=>$offer){
+        if(($after[$key]??null)===$offer)continue;
+        $lines=[];
+        foreach($before as $o)$lines[]='Bis zu '.$o['amount'].' '.$o['receive'].' für nur '.$o['cost'].' '.$o['pay'].'.';
+        $prefix="[HASA: zuerst erfasste Händlerangebote]\n".implode("\n",$lines)."\n\n[Zuletzt gelesener Bericht]\n";
+        return $prefix.mb_substr($new,0,60000-mb_strlen($prefix,'UTF-8'),'UTF-8');
+    }
+    return $new;
+}
+
 function hasaStoreEvent(PDO $pdo, array $user, array $input): array
 {
     $round=hasaRound($input['round'] ?? null,true);
@@ -291,11 +325,11 @@ function hasaStoreEvent(PDO $pdo, array $user, array $input): array
     $pdo->beginTransaction();
     try {
         hasaEventLockUser($pdo,$user);
-        $q=$pdo->prepare('SELECT id,identity_hash FROM hasa_event_reports WHERE owner_user_id=? AND round_number=? AND message_id=? FOR UPDATE');$q->execute([(int)$user['id'],$round,$message]);$old=$q->fetch();
+        $q=$pdo->prepare('SELECT id,identity_hash,details_text FROM hasa_event_reports WHERE owner_user_id=? AND round_number=? AND message_id=? FOR UPDATE');$q->execute([(int)$user['id'],$round,$message]);$old=$q->fetch();
         if ($old && !hash_equals($old['identity_hash'],$identity)) throw new DomainException('message_identity_conflict');
         if ($old) {
             $id=(int)$old['id'];
-            if ($details!==null) {$q=$pdo->prepare('UPDATE hasa_event_reports SET details_text=? WHERE id=?');$q->execute([$details,$id]);}
+            if ($details!==null) {if($systemEvent && $subject==='Fliegender Händler')$details=hasaTraderKeepOffers($old['details_text'],$details);$q=$pdo->prepare('UPDATE hasa_event_reports SET details_text=? WHERE id=?');$q->execute([$details,$id]);}
         } else {
             $q=$pdo->prepare('INSERT INTO hasa_event_reports(owner_user_id,round_number,message_id,subject,event_type,system_event,galaxy_number,system_number,orbit_position,planet_name,reported_game_time,reported_order,captured_at,details_text,identity_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
             $q->execute([(int)$user['id'],$round,$message,$subject,$type,$systemEvent?1:0,$position['galaxy']??null,$position['system']??null,$position['orbit']??null,$name,$time,$order,$captured,$details,$identity]);$id=(int)$pdo->lastInsertId();
