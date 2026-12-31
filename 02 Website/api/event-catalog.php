@@ -844,6 +844,13 @@ function hasaEventMatrixHtml(array $summary,array $rows,int $round,array $observ
 function hasaEventFamilyRows(PDO $pdo,array $user,int $round,array $family,array $window,int $offset): array
 {
     if($offset<0 || $offset>1000000)throw new InvalidArgumentException('invalid_offset');
+
+    if($family['id']==='trader'){
+        // All visits in this round, not just the rolling 30-day window.
+        $q=$pdo->prepare('SELECT id,subject,reported_game_time,reported_order,planet_name,galaxy_number,system_number,orbit_position,details_text FROM hasa_event_reports WHERE owner_user_id=? AND round_number=? AND system_event=1 AND subject COLLATE utf8mb4_bin=? ORDER BY reported_order DESC,id DESC LIMIT 26 OFFSET '.(int)$offset);
+        $q->execute([(int)$user['id'],$round,'Fliegender Händler']);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
     // Fold complete histories before pagination; a page boundary must not separate
     // an event's start from its repair, including a start before the 30-day window.
     $sql='SELECT id,subject,reported_game_time,reported_order,planet_name,galaxy_number,system_number,orbit_position,details_text FROM hasa_event_reports WHERE owner_user_id=? AND round_number=? AND system_event=1 AND subject COLLATE utf8mb4_bin IN ('.implode(',',array_fill(0,count($family['aliases']),'?')).') AND (reported_order<=? OR reported_order IS NULL) ORDER BY reported_order ASC,id ASC';
@@ -852,8 +859,42 @@ function hasaEventFamilyRows(PDO $pdo,array $user,int $round,array $family,array
     $episodes=array_values(array_filter($episodes,static function($r)use($window){$order=$r['last']['reported_order'];return $order===null || ($order>=$window[0] && $order<=$window[1]);}));
     return hasaEventAttachProduction($pdo,$user,$round,$family,array_slice($episodes,$offset,26));
 }
+
+function hasaTraderHistoryHtml(array $family,array $summary,array $rows,int $round,int $offset): string
+{
+    $esc='hasaAuthEscape';$total=hasaEventFamilyCounts($family,$summary)['total'];$more=count($rows)>25;
+    $fmt=static fn($n)=>number_format($n,0,',','.');
+    $html='<h1>1.14 Fliegender Händler</h1><p><a href="events.php?view=hub&amp;round='.$round.'">Zur Ereignisübersicht</a></p>';
+    $html.='<p><strong style="font-size:2rem">'.$fmt($total).'</strong> Händlerbesuche in Runde '.$round.' seit Aufzeichnungsbeginn</p>';
+    $html.='<p>Positives, planetengebundenes Ereignis. Angebote sind Höchstmengen, keine bestätigten Umsätze.</p>';
+    $html.='<details class="event-knowledge"><summary>Datenblatt und Wiki anzeigen</summary><dl>';
+    foreach(['Wirkung'=>'effect','Voraussetzungen / Auftreten'=>'needs','Dauer'=>'duration','Wichtige Hinweise'=>'notes'] as $label=>$key)$html.='<dt><strong>'.$esc($label).'</strong></dt><dd style="margin-bottom:.8rem">'.$esc($family[$key]).'</dd>';
+    $html.='</dl><p>Wiki-Auszug vom 14.10.2024, Abschnitt '.$esc($family['source']).'; ungefähre Angaben sind keine bestätigten aktuellen Regeln.</p><p><a href="https://wiki.goetterheimat.de/index.php?title=Ereignis" target="_blank" rel="noopener noreferrer">Ereignisse im Wiki nachlesen</a></p></details>';
+    $html.='<style>.trader-visit{border:1px solid #64748b;border-radius:.4rem;padding:.8rem;margin:1rem 0}.trader-visit h2{margin:.1rem 0 .4rem;font-size:1.15rem}.trader-offers{border-collapse:collapse;width:100%;max-width:760px;margin:.6rem 0}.trader-offers th,.trader-offers td{padding:.35rem .5rem;border-bottom:1px solid #64748b;text-align:left}.trader-offers td.amount{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}</style>';
+    foreach(array_slice($rows,0,25) as $index=>$r){
+        $nr=$total-$offset-$index;
+        $position=hasaHistoryPosition($r);
+        $planet=trim((string)($r['planet_name']??''))?:'Planet nicht zugeordnet';
+        $offers=hasaTraderOffers($r['details_text']??null);
+        $html.='<article class="trader-visit"><h2>Händler Nr. '.$fmt($nr).' · '.$esc($planet).($position?' ('.$esc($position).')':'').'</h2><p>'.$esc($r['reported_game_time']??'Spielzeit unbekannt').'</p>';
+        if(!$offers)$html.='<p>Angebote noch nicht erfasst. Nachricht im Spiel öffnen.</p>';
+        else {
+            $html.='<p>'.count($offers).' erfasste Tauschangebote</p><div style="overflow-x:auto"><table class="trader-offers"><thead><tr><th colspan="2" scope="colgroup">Händler bietet bis zu</th><th colspan="2" scope="colgroup">Händler verlangt dafür</th></tr></thead><tbody>';
+            foreach($offers as $o)$html.='<tr><td class="amount">'.$fmt($o['amount']).'</td><td>'.$esc($o['receive']).'</td><td class="amount">'.$fmt($o['cost']).'</td><td>'.$esc($o['pay']).'</td></tr>';
+            $html.='</tbody></table></div>';
+        }
+        $html.='<p class="muted">Tatsächlicher Umsatz: noch nicht erfasst.</p><details><summary>Originalbericht</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">'.$esc($r['details_text']?:'Bislang nur Übersichtsdaten gespeichert.').'</p></details></article>';
+    }
+    if(!$rows)$html.='<p>Noch kein Händlerbesuch gespeichert.</p>';
+    $url=hasaEventFamilyUrl($round,'trader');
+    if($offset)$html.='<p><a href="'.$esc($url.'&offset='.max(0,$offset-25)).'">Neuere Händler</a></p>';
+    if($more)$html.='<p><a href="'.$esc($url.'&offset='.($offset+25)).'">Ältere Händler</a></p>';
+    return $html;
+}
+
 function hasaEventFamilyHtml(array $family,array $summary,array $rows,int $round,int $offset): string
 {
+    if($family['id']==='trader')return hasaTraderHistoryHtml($family,$summary,$rows,$round,$offset);
     $esc='hasaAuthEscape';$counts=hasaEventFamilyCounts($family,$summary);$more=count($rows)>25;$rows=array_slice($rows,0,25);
     // Allow focused callers/tests with raw records to use the same renderer.
     if($rows && !isset($rows[0]['first']))$rows=hasaEventInformationRows($family,$rows);
