@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.17
+// @version      1.4.0-alpha.18
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -227,7 +227,7 @@
     ]);
 
     const HASA_VERSION = '1.4.0 Alpha 17';
-    const HASA_BUILD_LABEL = '1.4.0-alpha17-exdr-lampenspalt';
+    const HASA_BUILD_LABEL = '1.4.0-alpha18-haendlerfarben';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
     // Die MariaDB und sämtliche Schreibendpunkte trennen Runde 7 und 8 jetzt
@@ -785,10 +785,88 @@
         });
     }
 
+
+    // HAA_HAENDLER_START – read-only comparison of visible Horizon offers.
+    // Richtkurs: four units of metal = two units of minerals = one unit of fuel.
+    const HASA_HAENDLER_RICHTKURS = Object.freeze({metall:4,mineral:2,treibstoff:1});
+    const HASA_HAENDLER_TOLERANZ = 2;
+    const HAA_HAENDLER_MARKIERUNGEN = new Map();
+
+    function hasaHaendlerAngebot(text) {
+        const number = "([0-9]+(?:['’.\\u00a0\\u202f ][0-9]{3})*)";
+        const resource = '(Metall|Eisen(?:erz)?|Mineral(?:e|ien)?|Treibstoff)';
+        const pattern = new RegExp('^Bis zu '+number+' '+resource+' für nur '+number+' '+resource+'\\.?$', 'i');
+        const m = String(text||'').trim().replace(/\s+/g,' ').match(pattern);
+        if(!m)return null;
+        const key = name => /^mineral/i.test(name)?'mineral':/^(?:metall|eisen)/i.test(name)?'metall':'treibstoff';
+        const amount=Number(m[1].replace(/[^0-9]/g,'')),price=Number(m[3].replace(/[^0-9]/g,''));
+        const receive=key(m[2]),pay=key(m[4]);
+        if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(price)||amount<=0||price<=0||receive===pay)return null;
+        const fair=amount*HASA_HAENDLER_RICHTKURS[pay]/HASA_HAENDLER_RICHTKURS[receive];
+        const saving=fair-price, pct=saving/fair*100;
+        // Exact inclusive tolerance; comparison is relative to the reference cost.
+        const level=pct>HASA_HAENDLER_TOLERANZ+1e-9?'gut':pct< -HASA_HAENDLER_TOLERANZ-1e-9?'schlecht':'gleich';
+        return {level,fair,saving,pct,receive,pay};
+    }
+
+    function hasaHaendlerMarkierungEntfernen(link,state) {
+        if(link.style.getPropertyValue('color')===state.appliedColor){
+            if(state.color)link.style.setProperty('color',state.color,state.priority);
+            else link.style.removeProperty('color');
+        }
+        if(link.getAttribute('title')===state.appliedTitle){
+            if(state.title===null)link.removeAttribute('title');
+            else link.setAttribute('title',state.title);
+        }
+        HAA_HAENDLER_MARKIERUNGEN.delete(link);
+    }
+
+    function maleHasaHaendlerangebote(doc) {
+        if(!doc?.body)return;
+        const seen=new Set(),scope=doc.querySelector('.MessageContainer');
+        if(scope){
+            const header=Array.from(scope.querySelectorAll('td.MessageTableCell a.MessageReportEvent[href]')).find(link=>
+                prdrNormalisiereText(link.textContent)==='Fliegender Händler'&&ereignisIstSpieltext(link,false)&&ereignisNachrichtenUrl(link.getAttribute('href'),doc.location.href));
+            const address=header&&ereignisNachrichtenUrl(header.getAttribute('href'),doc.location.href);
+            if(address){
+                const colors={gut:'#7cff8b',gleich:'#83d9ff',schlecht:'#ff9292'};
+                const names={metall:'Metall',mineral:'Minerale',treibstoff:'Treibstoff'};
+                const fmt=(n,d=0)=>n.toLocaleString('de-DE',{maximumFractionDigits:d});
+                for(const link of scope.querySelectorAll('a.MessageReportResponse[href]')){
+                    const body=link.closest('td.MessageTableCellLeft');
+                    if(!body||!ereignisIstSpieltext(link,false))continue;
+                    let response;
+                    try{response=new URL(link.getAttribute('href'),doc.location.href);}catch(_){continue;}
+                    if(response.origin!==new URL(address.url).origin||response.searchParams.get('cmd')!=='message'||response.searchParams.get('action')!=='respond'||response.searchParams.get('message_id')!==address.messageId)continue;
+                    const offer=hasaHaendlerAngebot(link.textContent);
+                    if(!offer)continue; // Leave decline, robbery and unknown wording untouched.
+                    seen.add(link);
+                    let state=HAA_HAENDLER_MARKIERUNGEN.get(link);
+                    if(!state){
+                        state={color:link.style.getPropertyValue('color'),priority:link.style.getPropertyPriority('color'),title:link.getAttribute('title')};
+                        HAA_HAENDLER_MARKIERUNGEN.set(link,state);
+                    }
+                    const verdict=offer.level==='gut'?'Günstig':offer.level==='schlecht'?'Teuer':'Gleichwertig';
+                    const delta=offer.saving===0?'entspricht dem Richtpreis':fmt(Math.abs(offer.saving),2)+' '+names[offer.pay]+(offer.saving>0?' günstiger':' teurer');
+                    const title=verdict+' · Richtpreis '+fmt(offer.fair,2)+' '+names[offer.pay]+' · '+delta+' ('+fmt(Math.abs(offer.pct),1)+' %) · Richtkurs Metall : Minerale : Treibstoff = 4 : 2 : 1, Toleranz ±2 %';
+                    link.style.setProperty('color',colors[offer.level],'important');
+                    state.appliedColor=link.style.getPropertyValue('color');
+                    state.appliedTitle=(state.title?state.title+' · ':'')+title;
+                    link.setAttribute('title',state.appliedTitle);
+                }
+            }
+        }
+        for(const [link,state] of HAA_HAENDLER_MARKIERUNGEN){
+            if(!link.isConnected||(link.ownerDocument===doc&&!seen.has(link)))hasaHaendlerMarkierungEntfernen(link,state);
+        }
+    }
+    // HAA_HAENDLER_END
+
     function scanneHasaEreignisDokument(doc, besucht) {
         if (!doc || !doc.body || besucht.has(doc)) return;
         besucht.add(doc);
         schuetzeHasaMotivationsvideos(doc);
+        maleHasaHaendlerangebote(doc);
         const adresse = ereignisNachrichtenUrl(doc.location.href, window.location.href);
         const echterBericht = ereignisScannerBenutzer() && erfasseGeoeffnetenHasaBericht(doc);
         if (echterBericht) { /* tatsächlichen Berichtscope bereits erfasst */ }
@@ -799,7 +877,10 @@
         } else scanneHasaEreignisKnoten(doc.body, doc.location.href, false);
         if (!HAA_EREIGNIS_DOKUMENTE.has(doc)) {
             const observer = new MutationObserver(function (records) {
-                if (!ereignisScannerBenutzer()) return;
+                if (!ereignisScannerBenutzer()) {
+                    if(records.some(hasaFremdeDomAenderung))maleHasaHaendlerangebote(doc);
+                    return;
+                }
                 let relevant = false;
                 records.forEach(function (record) {
                     const ziel = record.target.nodeType === 1 ? record.target : record.target.parentElement;
@@ -880,6 +961,7 @@
     }
 
     function stoppeHasaEreignisScanner() {
+        HAA_HAENDLER_MARKIERUNGEN.forEach((state,link)=>hasaHaendlerMarkierungEntfernen(link,state));
         Array.from(HAA_VIDEO_SCHUTZ.keys()).forEach(stoppeHasaVideoSchutz);
         HAA_EREIGNIS_DOKUMENTE.forEach(function (observer) { observer.disconnect(); });
         HAA_EREIGNIS_DOKUMENTE.clear();
