@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.19
+// @version      1.4.0-alpha.20
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -9,6 +9,7 @@
 // @match        https://horiversum.org/game/main/main.php*
 // @match        https://horiversum.org/game/stat/index.php*
 // @match        https://horiversum.org/game/stat/stat_main.php*
+// @grant        GM_info
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
@@ -226,8 +227,15 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 17';
-    const HASA_BUILD_LABEL = '1.4.0-alpha19-haendleralarm';
+    // Die installierte Userscript-Metadatenversion ist die einzige Versionsquelle.
+    const HASA_VERSION_RAW = typeof GM_info !== 'undefined' && GM_info && GM_info.script
+        && GM_info.script.version ? String(GM_info.script.version) : '';
+    const HASA_VERSION = HASA_VERSION_RAW
+        ? HASA_VERSION_RAW.replace(/-alpha\.(\d+)$/i, ' Alpha $1')
+        : 'Version unbekannt';
+    const HASA_BUILD_LABEL = HASA_VERSION_RAW
+        ? HASA_VERSION_RAW.replace(/-alpha\./i, '-alpha') + '-haendleralarm'
+        : 'Versionsangabe nicht verfügbar';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
     // Die MariaDB und sämtliche Schreibendpunkte trennen Runde 7 und 8 jetzt
