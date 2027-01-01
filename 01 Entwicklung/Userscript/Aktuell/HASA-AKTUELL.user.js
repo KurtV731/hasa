@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.20
+// @version      1.4.0-alpha.21
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -234,7 +234,7 @@
         ? HASA_VERSION_RAW.replace(/-alpha\.(\d+)$/i, ' Alpha $1')
         : 'Version unbekannt';
     const HASA_BUILD_LABEL = HASA_VERSION_RAW
-        ? HASA_VERSION_RAW.replace(/-alpha\./i, '-alpha') + '-haendleralarm'
+        ? HASA_VERSION_RAW.replace(/-alpha\./i, '-alpha') + '-gebaeudewarnung'
         : 'Versionsangabe nicht verfügbar';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
@@ -1008,6 +1008,7 @@
     }
 
     function aktualisiereHasaEreignisAnzeige() {
+        aktualisiereHasaGebaeudeWarnung();
         aktualisiereHasaHaendlerWarnung();
         aktualisiereHasaVideoErinnerung();
         aktualisiereHasaAbfallWarnung();
@@ -1380,6 +1381,194 @@
         spieleAlarmfolge(1);
     }
     // HAA_TRADER_WARNING_END
+
+    // HAA_BUILDING_LOSS_BEGIN — private local observations, no automatic game action.
+    const HAA_GEBAEUDE_DOKUMENT = Date.now().toString(36)+':'+Math.random().toString(36).slice(2);
+    const HASA_ABRISS_FRIST = 120000;
+    function hasaGebaeudeOrt() {
+        const selector=document.querySelector('select.PlanetSelectBox');
+        const name=prdrNormalisiereText(selector?.selectedOptions?.[0]?.textContent || document.querySelector('.ResPlanetName')?.textContent || '');
+        if(!name)return null;
+        const positions=new Set();
+        for(const node of document.querySelectorAll('.TickPlanetEntry[onmouseover]')){
+            const m=String(node.getAttribute('onmouseover')||'').match(/CAPTION\s*,\s*['"](\d+\s*:\s*\d+\s*:\s*\d+)\s*-\s*([^'"]+)['"]/i);
+            if(m && prdrNormalisiereText(m[2])===name)positions.add(m[1].replace(/\s/g,''));
+        }
+        return positions.size===1?{name,pos:[...positions][0]}:null;
+    }
+    function hasaGebaeudeStufe(kopf) {
+        if(!kopf?.matches('.BldClsRow')||kopf.closest('#haa-box'))return null;
+        const body=kopf.closest('tr')?.nextElementSibling;
+        if(!body?.matches('tr.BldClsBody'))return null;
+        const line=prdrNormalisiereText(kopf.textContent);
+        const m=line.match(/^(.+?)\s*\(([a-z0-9_-]{2,50})\s*-\s*Ausbaustufe\s+(\d{1,3})\)$/i);
+        if(m){
+            let level=Number(m[3]);
+            if(/wird gebaut/i.test(line)||istLaufenderBau(kopf,body))level=Math.max(0,level-1);
+            return {id:m[2].toUpperCase(),name:prdrNormalisiereText(kopf.querySelector('b,strong')?.textContent||m[1]),level};
+        }
+        // Zero only with a real internal identifier AND the game's disabled demolition control.
+        if(/^[a-z][a-z0-9_-]{1,49}$/.test(line) && Array.from(body.querySelectorAll('a.SystemGfxButtonDisabled')).some(a=>
+            prdrNormalisiereText(a.textContent)==='Sprengen' && /Level zu niedrig/i.test(a.getAttribute('onmouseover')||''))){
+            return {id:line.toUpperCase(),name:line,level:0};
+        }
+        return null;
+    }
+    function hasaGebaeudeSpeicher(owner) {
+        return 'hasa_gebaeude_warnungen_v1_'+HASA_RUNDE_SCHLUESSEL+'_'+owner;
+    }
+    function hasaGebaeudeStand(owner) {
+        const key=hasaGebaeudeSpeicher(owner),generation=techTreeAktuellerStandKey();
+        const raw=laden(key,null);
+        const state=raw&&typeof raw==='object'?JSON.parse(JSON.stringify(raw)):{};
+        state.levels=state.levels||{};state.intents=state.intents||{};state.warnings=state.warnings||{};
+        if(state.generation!==generation){
+            state.levels={};state.intents={};delete state.resetIntent;state.generation=generation;
+        }
+        return {key,state};
+    }
+    function hasaGebaeudeAbrissKlick(event) {
+        if(!event.isTrusted||!istHasaFuerSitzungAktiv())return;
+        const link=event.target?.closest?.('a.SystemGfxButton[onclick]');
+        // The game changes this exact text only while checkedCmd's confirmation is armed.
+        if(!link||link.classList.contains('SystemGfxButtonDisabled')||prdrNormalisiereText(link.textContent)!=='Sicher ?'
+            ||!/Gebäuderückbau/i.test(link.getAttribute('onmouseover')||''))return;
+        const cmd=String(link.getAttribute('onclick')||'').match(/^\s*checkedCmd\s*\(\s*this\s*,\s*event\s*,\s*'([^']+)'\s*\)\s*;?\s*$/);
+        if(!cmd)return;
+        let u;try{u=new URL(cmd[1],location.href);}catch(_){return;}
+        if(u.origin!==location.origin||u.pathname!==location.pathname||u.searchParams.get('cmd')!=='building'
+            ||u.searchParams.get('send')!=='sent'||!u.searchParams.get('subcmd')||!u.searchParams.get('name')||!u.searchParams.get('target'))return;
+        const body=link.closest('tr.BldClsBody'), row=body?.previousElementSibling?.querySelector('.BldClsRow');
+        const owner=ereignisScannerBenutzer(),ort=hasaGebaeudeOrt(),item=hasaGebaeudeStufe(row);
+        if(!owner||!ort||!item||item.level<1)return;
+        const {key,state}=hasaGebaeudeStand(owner);
+        state.intents[ort.pos+'|'+item.id]={from:item.level,at:Date.now(),doc:HAA_GEBAEUDE_DOKUMENT};
+        // Save before navigating; this only observes the original click.
+        speichern(key,state);
+    }
+    function hasaGebaeudeResetKlick(event) {
+        if(!event.isTrusted||!istHasaFuerSitzungAktiv()||!istAscensionSeite())return;
+        const btn=event.target?.closest?.('.AscConfirmOk'),dialog=btn?.closest('dialog');
+        if(!btn||btn.disabled||!dialog?.open||!/\b(?:Account|Spielstand)\s+(?:komplett\s+)?zurücksetzen\b/i.test(prdrNormalisiereText(dialog.textContent)))return;
+        const owner=ereignisScannerBenutzer();if(!owner)return;
+        const {key,state}=hasaGebaeudeStand(owner);
+        state.resetIntent={at:Date.now(),doc:HAA_GEBAEUDE_DOKUMENT};speichern(key,state);
+    }
+    function hasaGebaeudeVergleiche(state,ort,items,now,doc) {
+        let changed=false;
+        if(state.resetIntent){
+            const r=state.resetIntent;
+            if(now-r.at>600000||r.at>now){delete state.resetIntent;changed=true;}
+            else if(r.doc!==doc){
+                state.levels={};state.intents={};delete state.resetIntent;changed=true;
+            }
+        }
+        for(const [id,p] of Object.entries(state.intents)){
+            if(!p||now-p.at>HASA_ABRISS_FRIST||p.at>now){delete state.intents[id];changed=true;}
+        }
+        for(const item of Object.values(items)){
+            if(!item||!Number.isInteger(item.level)||item.level<0)continue;
+            const key=ort.pos+'|'+item.id, before=state.levels[key], intent=state.intents[key];
+            if(intent&&intent.doc===doc)continue; // old page is still showing the pre-action state
+            if(before&&before.level>item.level){
+                // Exactly one observed, confirmed demolition may explain only one lost level.
+                const covered=intent&&intent.from<=before.level&&intent.from>item.level?1:0;
+                const lost=before.level-item.level-covered;
+                if(lost>0){
+                    const wid='loss:'+key+':'+now+':'+before.level+':'+item.level;
+                    state.warnings[wid]={kind:'loss',planet:ort.name,pos:ort.pos,name:item.level===0?before.name:item.name,
+                        from:before.level,to:item.level,lost,covered,at:now,ack:false,notified:false};
+                    changed=true;
+                }
+            }
+            if(intent){delete state.intents[key];changed=true;} // first fresh observed result, even if request failed
+            if(!before||before.level!==item.level||before.name!==item.name){
+                state.levels[key]={level:item.level,name:item.level===0&&before?before.name:item.name};changed=true;
+            }
+        }
+        return changed;
+    }
+    function hasaGebaeudeAusSeite(items) {
+        const owner=ereignisScannerBenutzer(),ort=hasaGebaeudeOrt();
+        if(!owner||!ort||!Object.values(items).some(Boolean))return;
+        const {key,state}=hasaGebaeudeStand(owner);
+        if(hasaGebaeudeVergleiche(state,ort,items,Date.now(),HAA_GEBAEUDE_DOKUMENT)){
+            speichern(key,state);
+            aktualisiereHasaGebaeudeWarnung();
+        }
+    }
+    function hasaMeteorSchaden(event) {
+        const reports=(event.observations||[]).filter(x=>x.kind==='report');
+        for(const report of reports.slice().reverse()){
+            const raw=String(report.rawText||'');
+            const tail=raw.match(/Betroffene Gebäude\s*:\s*([\s\S]*?)(?:\n\s*---|\n\s*Raumüberwachung|$)/i);
+            if(tail){
+                const matches=[...tail[1].matchAll(/\b([A-Z][A-Z0-9_-]{2,49})\s+(\d{1,3})\s+([^\n]+?)(?=\s+[A-Z][A-Z0-9_-]{2,49}\s+\d{1,3}\s+|\n|$)/g)];
+                if(matches.length)return {kind:'damage',details:matches.map(m=>m[3].trim()+' ('+m[1]+')').join('; ')};
+                if(/^\s*(?:keine(?: Gebäude)?|keine Schäden|[-–])\s*[.!]?\s*$/i.test(tail[1]))return {kind:'none'};
+            }
+            if(/(?:keine Gebäude (?:sind )?betroffen|keine Gebäudeschäden|keine Schäden an den Gebäuden (?:entstanden|festgestellt))/i.test(raw))return {kind:'none'};
+        }
+        return {kind:'possible'};
+    }
+    function hasaMeteorWarnungen(state,events,owner,now) {
+        let changed=false;
+        for(const e of (Array.isArray(events)?events:[])){
+            if(!e||String(e.ownerId)!==String(owner)||e.round!==HASA_RUNDE||!e.systemEvent||!e.messageId||e.subject!=='Meteoriteneinschlag')continue;
+            const id='meteor:'+e.messageId,old=state.warnings[id],evidence=hasaMeteorSchaden(e);
+            if(old?.kind===evidence.kind || old?.kind==='damage'&&evidence.kind!=='damage')continue;
+            const p=e.position,pos=p?[p.galaxy,p.system,p.orbit].join(':'):'';
+            state.warnings[id]={kind:evidence.kind,details:evidence.details||'',planet:e.planetName||'Planet unbekannt',
+                pos,at:hasaMotivationStartzeit(e.reportedTimeText)??now,
+                ack:evidence.kind==='none',notified:false};
+            changed=true;
+        }
+        return changed;
+    }
+    function hasaGebaeudeWarnHtml(warnings) {
+        const rows=Object.entries(warnings).filter(([,w])=>w&&!w.ack&&w.kind!=='none').sort((a,b)=>b[1].at-a[1].at);
+        if(!rows.length)return '';
+        let html='<strong>Gebäudeüberwachung</strong>';
+        for(const [id,w] of rows){
+            const critical=w.kind==='loss'||w.kind==='damage';
+            const title=w.kind==='loss'?'Gebäudeverlust festgestellt':w.kind==='damage'?'Meteoritenschaden laut Bericht':'Meteoriteneinschlag – Schaden möglich';
+            const detail=w.kind==='loss'?w.name+': '+w.from+' → '+w.to+' · unerwartet verloren: '+w.lost:w.details||'Nachricht bzw. Gebäudeseite prüfen';
+            html+='<div style="border-top:1px solid #665;margin-top:5px;padding-top:5px;color:'+(critical?'#ffa3a3':'#ffdc85')+'">'
+                +'<strong>'+esc(title)+'</strong><div>'+esc(w.planet+(w.pos?' ('+w.pos+')':''))+' · '+esc(detail)+'</div>'
+                +'<button type="button" data-haa-gebaeude-ack="'+esc(id)+'">Bestätigen</button></div>';
+        }
+        return html;
+    }
+    function baueHasaGebaeudeWarnungHtml() {
+        const owner=ereignisScannerBenutzer();
+        return owner?hasaGebaeudeWarnHtml(hasaGebaeudeStand(owner).state.warnings):'';
+    }
+    function aktualisiereHasaGebaeudeWarnung() {
+        const owner=ereignisScannerBenutzer(),node=document.getElementById('haa-gebaeude-warnung');
+        if(!owner){if(node){node.hidden=true;node.innerHTML='';}return;}
+        const {key,state}=hasaGebaeudeStand(owner),now=Date.now();
+        let changed=hasaMeteorWarnungen(state,laden(STORAGE_EREIGNIS_REGISTER,[]),owner,now);
+        const alarms=Object.values(state.warnings).filter(w=>w&&!w.ack&&!w.notified&&(w.kind==='damage'||w.kind==='loss'));
+        for(const w of alarms){w.notified=true;changed=true;}
+        if(changed)speichern(key,state);
+        if(node){
+            const html=hasaGebaeudeWarnHtml(state.warnings);node.hidden=!html;
+            if(node.dataset.inhalt!==html){node.dataset.inhalt=html;node.innerHTML=html;}
+        }
+        if(alarms.length&&document.body){
+            zeigeHasaAlarmBanner('Gebäudeschaden: '+alarms.map(w=>w.planet+(w.name?' – '+w.name:'')).join('; '),true);
+            spieleAlarmfolge(1);
+        }
+    }
+    function hasaGebaeudeWarnungBestaetigen(event) {
+        if(!event.isTrusted)return;
+        const btn=event.target?.closest?.('#haa-gebaeude-warnung button[data-haa-gebaeude-ack]');
+        const owner=ereignisScannerBenutzer();if(!btn||!owner)return;
+        const {key,state}=hasaGebaeudeStand(owner),id=btn.dataset.haaGebaeudeAck;
+        if(!Object.prototype.hasOwnProperty.call(state.warnings,id))return;
+        state.warnings[id].ack=true;speichern(key,state);aktualisiereHasaGebaeudeWarnung();
+    }
+    // HAA_BUILDING_LOSS_END
 
     function hasaAscensionFreigeschaltet() {
         const owner=ereignisScannerBenutzer();if(!owner)return false;
@@ -3049,6 +3238,8 @@
             + '</div></div>';
         const traderWarning=baueHasaHaendlerWarnungHtml();
         html+='<div id="haa-haendler-warnung" role="status"'+(traderWarning?'':' hidden')+' style="font-size:12px;white-space:normal;margin:4px 0 8px;padding:8px;border:2px solid #ef4444;border-radius:4px;color:#fecaca;">'+traderWarning+'</div>';
+        const buildingWarning=baueHasaGebaeudeWarnungHtml();
+        html+='<div id="haa-gebaeude-warnung" role="status"'+(buildingWarning?'':' hidden')+' style="font-size:12px;white-space:normal;margin:4px 0 8px;padding:8px;border:2px solid #b27b38;border-radius:4px;color:#ffdc85;">'+buildingWarning+'</div>';
         const wasteWarning=baueHasaAbfallWarnungHtml();
         html+='<div id="haa-abfall-warnung" role="status"'+(wasteWarning?'':' hidden')+' style="font-size:12px;white-space:normal;margin:4px 0 8px;padding:8px;border:2px solid #ef4444;border-radius:4px;color:#fecaca;">'+wasteWarning+'</div>';
         const videoErinnerung=baueHasaVideoErinnerungHtml();
@@ -4959,12 +5150,19 @@ return box;
         // Neustart/Ascension sichtbar gewordene kleinere Stufe korrigiert werden.
 
         let gefunden = 0;
-        const beobachtet={};
+        const beobachtet={}, sichereGebaeude={};
         const merke=function(e){beobachtet[e.id||normalisiereTechTreeName(e.name)]={name:e.name,level:e.level};};
         const koepfe = Array.from(document.querySelectorAll('.BldClsRow, .ResClsRow, [class*="ClsRow"]'));
 
         koepfe.forEach(function (kopf) {
             if (!kopf || kopf.closest('#haa-box')) return;
+            if(typ==='building'){
+                const item=hasaGebaeudeStufe(kopf);
+                if(item){
+                    if(!Object.prototype.hasOwnProperty.call(sichereGebaeude,item.id))sichereGebaeude[item.id]=item;
+                    else if(sichereGebaeude[item.id]?.level!==item.level)sichereGebaeude[item.id]=null;
+                }
+            }
             const name = leseTechTreeNameAusKopf(kopf);
             // Eigene Stufen nur aus dem jeweiligen Kopf lesen. Gebäude auf Stufe 0
             // haben oft keinen Stufenmarker; Kosten und Nachbargebäude sind kein Ersatz.
@@ -5084,6 +5282,7 @@ return box;
             });
         }
 
+        if(typ==='building')hasaGebaeudeAusSeite(sichereGebaeude);
         if (gefunden) {
             speichern(speicherKey, neu);
             const url=new URL(window.location.href),position=leseHasaProduktion();
@@ -8524,6 +8723,9 @@ return box;
     function installiereAutomatischenSeitenscan() {
         if (document.documentElement.dataset.hasaSeitenscan === '1') return;
         document.documentElement.dataset.hasaSeitenscan = '1';
+        document.addEventListener('click',hasaGebaeudeAbrissKlick,true);
+        document.addEventListener('click',hasaGebaeudeResetKlick,true);
+        document.addEventListener('click',hasaGebaeudeWarnungBestaetigen,true);
 
         document.addEventListener('click', function (event) {
             if (!istHorizonKlappkopf(event.target)) return;
