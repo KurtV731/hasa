@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.10
+// @version      1.4.0-alpha.19
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -60,7 +60,7 @@
 ==========================================================
  HASA – Horizon Ascension Assistant
 
- Version : 1.4.0 Alpha 10
+ Version : 1.4.0 Alpha 11
  Status  : Anmeldestatus, Tages-Sitzung und vorhandene Spielassistenten
  Build   : 2026-10-19
 
@@ -226,8 +226,8 @@
         'PHYSICS', 'PSYCHOLOGY', 'NUCLEARPHYSICS', 'SOLARENERGYTECH'
     ]);
 
-    const HASA_VERSION = '1.4.0 Alpha 10';
-    const HASA_BUILD_LABEL = '1.3.0-alpha12-atommull-2026-11-14';
+    const HASA_VERSION = '1.4.0 Alpha 17';
+    const HASA_BUILD_LABEL = '1.4.0-alpha19-haendleralarm';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
     // Die MariaDB und sämtliche Schreibendpunkte trennen Runde 7 und 8 jetzt
@@ -248,6 +248,9 @@
     let HAA_GALASCAN_TIMER = null;
     let HAA_EXDR_SICHTUNG = null;
     let HAA_EXDR_REGISTER_BENUTZER = null;
+    let HAA_EXDR_LISTENANSICHT = null;
+    let HAA_EXDR_INDEXSTAND = null;
+    const HASA_EXDR_SEITENGROESSE = 30;
     const HAA_EXDR_ARCHIV_ANFRAGEN = new Map();
     const galascannerWarteschlange = [];
     const galascannerVorgemerkt = new Set();
@@ -401,10 +404,10 @@
     function hasaFremdeDomAenderung(record) {
         const node = record.target;
         const el = node && (node.nodeType === 1 ? node : node.parentElement);
-        if (el?.closest?.('#haa-box, .haa-exdr-lampe, .haa-exdr-archiv')) return false;
+        if (el?.closest?.('#haa-box, .haa-exdr-lampe, .haa-exdr-archiv, .haa-exdr-wiederflug')) return false;
         // Insertion/removal of the overlay targets body, so inspect the changed nodes too.
         const changed = [...(record.addedNodes || []), ...(record.removedNodes || [])];
-        return !changed.length || changed.some(n => !n.matches?.('#haa-box, #haa-box *, .haa-exdr-lampe, .haa-exdr-archiv'));
+        return !changed.length || changed.some(n => !n.matches?.('#haa-box, #haa-box *, .haa-exdr-lampe, .haa-exdr-archiv, .haa-exdr-wiederflug'));
     }
     // HAA_IDLE_BEGIN: nonurgent jobs yield between small work units; alarms never use this queue.
     const HAA_HINTERGRUND_JOBS = new Map();
@@ -782,10 +785,88 @@
         });
     }
 
+
+    // HAA_HAENDLER_START – read-only comparison of visible Horizon offers.
+    // Richtkurs: four units of metal = two units of minerals = one unit of fuel.
+    const HASA_HAENDLER_RICHTKURS = Object.freeze({metall:4,mineral:2,treibstoff:1});
+    const HASA_HAENDLER_TOLERANZ = 2;
+    const HAA_HAENDLER_MARKIERUNGEN = new Map();
+
+    function hasaHaendlerAngebot(text) {
+        const number = "([0-9]+(?:['’.\\u00a0\\u202f ][0-9]{3})*)";
+        const resource = '(Metall|Eisen(?:erz)?|Mineral(?:e|ien)?|Treibstoff)';
+        const pattern = new RegExp('^Bis zu '+number+' '+resource+' für nur '+number+' '+resource+'\\.?$', 'i');
+        const m = String(text||'').trim().replace(/\s+/g,' ').match(pattern);
+        if(!m)return null;
+        const key = name => /^mineral/i.test(name)?'mineral':/^(?:metall|eisen)/i.test(name)?'metall':'treibstoff';
+        const amount=Number(m[1].replace(/[^0-9]/g,'')),price=Number(m[3].replace(/[^0-9]/g,''));
+        const receive=key(m[2]),pay=key(m[4]);
+        if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(price)||amount<=0||price<=0||receive===pay)return null;
+        const fair=amount*HASA_HAENDLER_RICHTKURS[pay]/HASA_HAENDLER_RICHTKURS[receive];
+        const saving=fair-price, pct=saving/fair*100;
+        // Exact inclusive tolerance; comparison is relative to the reference cost.
+        const level=pct>HASA_HAENDLER_TOLERANZ+1e-9?'gut':pct< -HASA_HAENDLER_TOLERANZ-1e-9?'schlecht':'gleich';
+        return {level,fair,saving,pct,receive,pay};
+    }
+
+    function hasaHaendlerMarkierungEntfernen(link,state) {
+        if(link.style.getPropertyValue('color')===state.appliedColor){
+            if(state.color)link.style.setProperty('color',state.color,state.priority);
+            else link.style.removeProperty('color');
+        }
+        if(link.getAttribute('title')===state.appliedTitle){
+            if(state.title===null)link.removeAttribute('title');
+            else link.setAttribute('title',state.title);
+        }
+        HAA_HAENDLER_MARKIERUNGEN.delete(link);
+    }
+
+    function maleHasaHaendlerangebote(doc) {
+        if(!doc?.body)return;
+        const seen=new Set(),scope=doc.querySelector('.MessageContainer');
+        if(scope){
+            const header=Array.from(scope.querySelectorAll('td.MessageTableCell a.MessageReportEvent[href]')).find(link=>
+                prdrNormalisiereText(link.textContent)==='Fliegender Händler'&&ereignisIstSpieltext(link,false)&&ereignisNachrichtenUrl(link.getAttribute('href'),doc.location.href));
+            const address=header&&ereignisNachrichtenUrl(header.getAttribute('href'),doc.location.href);
+            if(address){
+                const colors={gut:'#7cff8b',gleich:'#83d9ff',schlecht:'#ff9292'};
+                const names={metall:'Metall',mineral:'Minerale',treibstoff:'Treibstoff'};
+                const fmt=(n,d=0)=>n.toLocaleString('de-DE',{maximumFractionDigits:d});
+                for(const link of scope.querySelectorAll('a.MessageReportResponse[href]')){
+                    const body=link.closest('td.MessageTableCellLeft');
+                    if(!body||!ereignisIstSpieltext(link,false))continue;
+                    let response;
+                    try{response=new URL(link.getAttribute('href'),doc.location.href);}catch(_){continue;}
+                    if(response.origin!==new URL(address.url).origin||response.searchParams.get('cmd')!=='message'||response.searchParams.get('action')!=='respond'||response.searchParams.get('message_id')!==address.messageId)continue;
+                    const offer=hasaHaendlerAngebot(link.textContent);
+                    if(!offer)continue; // Leave decline, robbery and unknown wording untouched.
+                    seen.add(link);
+                    let state=HAA_HAENDLER_MARKIERUNGEN.get(link);
+                    if(!state){
+                        state={color:link.style.getPropertyValue('color'),priority:link.style.getPropertyPriority('color'),title:link.getAttribute('title')};
+                        HAA_HAENDLER_MARKIERUNGEN.set(link,state);
+                    }
+                    const verdict=offer.level==='gut'?'Günstig':offer.level==='schlecht'?'Teuer':'Gleichwertig';
+                    const delta=offer.saving===0?'entspricht dem Richtpreis':fmt(Math.abs(offer.saving),2)+' '+names[offer.pay]+(offer.saving>0?' günstiger':' teurer');
+                    const title=verdict+' · Richtpreis '+fmt(offer.fair,2)+' '+names[offer.pay]+' · '+delta+' ('+fmt(Math.abs(offer.pct),1)+' %) · Richtkurs Metall : Minerale : Treibstoff = 4 : 2 : 1, Toleranz ±2 %';
+                    link.style.setProperty('color',colors[offer.level],'important');
+                    state.appliedColor=link.style.getPropertyValue('color');
+                    state.appliedTitle=(state.title?state.title+' · ':'')+title;
+                    link.setAttribute('title',state.appliedTitle);
+                }
+            }
+        }
+        for(const [link,state] of HAA_HAENDLER_MARKIERUNGEN){
+            if(!link.isConnected||(link.ownerDocument===doc&&!seen.has(link)))hasaHaendlerMarkierungEntfernen(link,state);
+        }
+    }
+    // HAA_HAENDLER_END
+
     function scanneHasaEreignisDokument(doc, besucht) {
         if (!doc || !doc.body || besucht.has(doc)) return;
         besucht.add(doc);
         schuetzeHasaMotivationsvideos(doc);
+        maleHasaHaendlerangebote(doc);
         const adresse = ereignisNachrichtenUrl(doc.location.href, window.location.href);
         const echterBericht = ereignisScannerBenutzer() && erfasseGeoeffnetenHasaBericht(doc);
         if (echterBericht) { /* tatsächlichen Berichtscope bereits erfasst */ }
@@ -796,7 +877,10 @@
         } else scanneHasaEreignisKnoten(doc.body, doc.location.href, false);
         if (!HAA_EREIGNIS_DOKUMENTE.has(doc)) {
             const observer = new MutationObserver(function (records) {
-                if (!ereignisScannerBenutzer()) return;
+                if (!ereignisScannerBenutzer()) {
+                    if(records.some(hasaFremdeDomAenderung))maleHasaHaendlerangebote(doc);
+                    return;
+                }
                 let relevant = false;
                 records.forEach(function (record) {
                     const ziel = record.target.nodeType === 1 ? record.target : record.target.parentElement;
@@ -877,6 +961,7 @@
     }
 
     function stoppeHasaEreignisScanner() {
+        HAA_HAENDLER_MARKIERUNGEN.forEach((state,link)=>hasaHaendlerMarkierungEntfernen(link,state));
         Array.from(HAA_VIDEO_SCHUTZ.keys()).forEach(stoppeHasaVideoSchutz);
         HAA_EREIGNIS_DOKUMENTE.forEach(function (observer) { observer.disconnect(); });
         HAA_EREIGNIS_DOKUMENTE.clear();
@@ -915,6 +1000,7 @@
     }
 
     function aktualisiereHasaEreignisAnzeige() {
+        aktualisiereHasaHaendlerWarnung();
         aktualisiereHasaVideoErinnerung();
         aktualisiereHasaAbfallWarnung();
         const element = document.getElementById('haa-ereignis-register');
@@ -1218,6 +1304,75 @@
         const html=baueHasaAbfallWarnungHtml();node.hidden=!html;
         if(node.dataset.inhalt!==html){node.dataset.inhalt=html;node.innerHTML=html;}
     }
+    // HAA_TRADER_WARNING_BEGIN: 24 Stunden laut Horizon-Wiki; keine automatische Handelsaktion.
+    const STORAGE_HAENDLER_WARNUNGEN = 'hasa_haendler_warnungen_v1_' + HASA_RUNDE_SCHLUESSEL;
+    const HASA_HAENDLER_DAUER = 24 * 3600000;
+    function hasaHaendlerWarnmodell(records, owner, round, now) {
+        if (!owner) return [];
+        const seen=new Set(), events=[];
+        for(const e of (Array.isArray(records)?records:[])){
+            if(!e || String(e.ownerId)!==String(owner) || e.round!==round || !e.systemEvent || !e.messageId
+                || !['Fliegender Händler','Handel mit fliegendem Händler'].includes(e.subject))continue;
+            const p=e.position;
+            if(!p || !Number.isInteger(p.galaxy) || p.galaxy<1 || !Number.isInteger(p.system) || p.system<0
+                || !Number.isInteger(p.orbit) || p.orbit<1)continue;
+            const at=hasaMotivationStartzeit(e.reportedTimeText), id=String(e.messageId);
+            if(at===null || at>now || at<=now-HASA_HAENDLER_DAUER || seen.has(id))continue;
+            seen.add(id);
+            events.push({e,at,id,pos:[p.galaxy,p.system,p.orbit].join(':')});
+        }
+        events.sort((a,b)=>a.at-b.at || Number(a.e.subject!=='Fliegender Händler')-Number(b.e.subject!=='Fliegender Händler'));
+        const pending=[];
+        for(const item of events){
+            if(item.e.subject==='Fliegender Händler'){
+                pending.push({...item,endsAt:item.at+HASA_HAENDLER_DAUER,closed:false});
+            }else{
+                // Eine bestätigte Transaktion beendet genau einen passenden Besuch.
+                for(let i=pending.length-1;i>=0;i--){
+                    const offer=pending[i];
+                    if(!offer.closed && offer.pos===item.pos && item.at>=offer.at && item.at<offer.endsAt){
+                        offer.closed=true;break;
+                    }
+                }
+            }
+        }
+        return pending.filter(x=>!x.closed && x.endsAt>now && x.endsAt-now<=3600000)
+            .sort((a,b)=>a.endsAt-b.endsAt);
+    }
+    function hasaHaendlerWarnungen(now) {
+        return hasaHaendlerWarnmodell(laden(STORAGE_EREIGNIS_REGISTER,[]),ereignisScannerBenutzer(),HASA_RUNDE,now);
+    }
+    function baueHasaHaendlerWarnungHtml(rows=hasaHaendlerWarnungen(Date.now()),now=Date.now()) {
+        if(!rows.length)return '';
+        let html='<strong>⚠ Händler läuft bald ab!</strong>';
+        for(const x of rows){
+            html+='<div style="margin-top:3px;">'+esc(x.e.planetName||'Planet unbekannt')+' ('+esc(x.pos)+') · noch '
+                +Math.max(1,Math.ceil((x.endsAt-now)/60000))+' Min. (laut Wiki-Frist)</div>';
+        }
+        return html+'<a href="https://horiversum.org/game/main/main.php?cmd=message" style="color:#9dcbff;">Nachrichten im Spiel öffnen</a>';
+    }
+    function aktualisiereHasaHaendlerWarnung() {
+        const now=Date.now(),owner=ereignisScannerBenutzer();
+        const rows=owner?hasaHaendlerWarnungen(now):[];
+        const node=document.getElementById('haa-haendler-warnung');
+        if(node){
+            const html=baueHasaHaendlerWarnungHtml(rows,now);node.hidden=!html;
+            if(node.dataset.inhalt!==html){node.dataset.inhalt=html;node.innerHTML=html;}
+        }
+        if(!rows.length || !document.body)return;
+        // Persistente Quittierung: nur ein Ton pro Besuch, auch nach erneutem Laden.
+        const old=laden(STORAGE_HAENDLER_WARNUNGEN,{})||{};
+        const acknowledged=Object.fromEntries(Object.entries(old).filter(([,expiry])=>Number.isFinite(expiry)&&expiry>now-HASA_HAENDLER_DAUER));
+        const fresh=rows.filter(x=>!Object.prototype.hasOwnProperty.call(acknowledged,owner+':'+x.id));
+        if(!fresh.length)return;
+        for(const x of fresh)acknowledged[owner+':'+x.id]=x.endsAt;
+        speichern(STORAGE_HAENDLER_WARNUNGEN,acknowledged);
+        const details=fresh.map(x=>(x.e.planetName||x.pos)+' – noch '+Math.max(1,Math.ceil((x.endsAt-now)/60000))+' Min.').join('; ');
+        zeigeHasaAlarmBanner('Händler läuft bald ab! '+details,true);
+        spieleAlarmfolge(1);
+    }
+    // HAA_TRADER_WARNING_END
+
     function hasaAscensionFreigeschaltet() {
         const owner=ereignisScannerBenutzer();if(!owner)return false;
         return (laden(STORAGE_EREIGNIS_REGISTER,[])||[]).some(e=>String(e.ownerId)===String(owner)&&e.round===HASA_RUNDE&&e.systemEvent&&e.messageId&&/^Aufstiegspfad Enthüllt$/i.test(e.subject||'')&&hasaMotivationStartzeit(e.reportedTimeText)!==null&&hasaMotivationStartzeit(e.reportedTimeText)<=Date.now());
@@ -2024,13 +2179,29 @@
         const zeit = hasaMotivationStartzeit(spielzeit?.[0]);
         if (zeit === null) return false;
         const key = hasaExdrSpeicherbasis(owner, ziel.galaxy, ziel.system) + ':ankunft';
-        const neuer = zeit > (laden(key, null)?.zeit ?? -Infinity);
+        const vorher = laden(key, null);
+        const neuer = zeit > (vorher?.zeit ?? -Infinity);
+        const koordinate = ziel.galaxy + ':' + ziel.system;
+        if (!neuer && HAA_EXDR_INDEXSTAND?.owner === owner && HAA_EXDR_INDEXSTAND.ziele.has(koordinate)) return false;
         if (neuer) speichern(key, { zeit, name: ziel.name });
         const indexKey = hasaExdrZielindex(owner);
         const index = laden(indexKey, []);
-        const vorhanden = index.some(e => e.galaxy === ziel.galaxy && e.system === ziel.system);
-        if (!vorhanden) speichern(indexKey, [...index, { galaxy: ziel.galaxy, system: ziel.system }]);
-        return neuer || !vorhanden;
+        if (HAA_EXDR_INDEXSTAND?.owner !== owner) {
+            HAA_EXDR_INDEXSTAND = { owner, ziele: new Set(index.map(e => e.galaxy + ':' + e.system)) };
+        }
+        const position = index.findIndex(e => e.galaxy === ziel.galaxy && e.system === ziel.system);
+        const name = neuer ? ziel.name : vorher.name;
+        const indexGeaendert = position === -1 || (neuer && index[position].name !== name);
+        if (indexGeaendert) {
+            const eintrag = { galaxy: ziel.galaxy, system: ziel.system, name };
+            const aktualisiert = index.slice();
+            if (position === -1) aktualisiert.push(eintrag);
+            else aktualisiert[position] = eintrag;
+            speichern(indexKey, aktualisiert);
+            if (HAA_EXDR_LISTENANSICHT?.owner === owner) HAA_EXDR_LISTENANSICHT.neulesenAb = 0;
+        }
+        HAA_EXDR_INDEXSTAND.ziele.add(koordinate);
+        return neuer || indexGeaendert;
     }
 
     function uebernehmeHasaExdrAnkunft(eintrag) {
@@ -2046,23 +2217,90 @@
         return false;
     }
 
-    function aktualisiereHasaExdrZielliste() {
-        const liste = document.getElementById('haa-exdr-ziele');
-        if (!liste) return;
+    function hasaExdrListenansicht() {
         const owner = ereignisScannerBenutzer();
-        const inhalt = owner ? laden(hasaExdrZielindex(owner), []).slice()
-            .sort((a,b) => a.galaxy - b.galaxy || a.system - b.system).map(ziel => {
-                const info = leseHasaExdrSystem(ziel);
-                if (!info?.ankunft) return '';
-                const fehlt = info.blindSeit !== null && info.blindSeit >= info.ankunft.zeit;
-                return '<li>' + esc(ziel.galaxy + ':' + ziel.system + ' · ' + info.ankunft.name)
-                    + ' <span style="color:#b6bcc5;">– ' + (fehlt ? 'Sicht verloren' : 'Ankunft gemeldet') + '</span></li>';
-            }).join('') : '';
-        const html = inhalt || '<li>Keine eigenen EXDR-Meldungen erfasst.</li>';
-        if (liste.dataset.inhalt !== html) {
-            liste.dataset.inhalt = html;
-            liste.innerHTML = html;
+        if (!HAA_EXDR_LISTENANSICHT || HAA_EXDR_LISTENANSICHT.owner !== owner) {
+            HAA_EXDR_LISTENANSICHT = { owner, offen: false, suche: '', seite: 0, neulesenAb: 0, ziele: [], treffer: null };
         }
+        return HAA_EXDR_LISTENANSICHT;
+    }
+
+    function verbindeHasaExdrZielliste() {
+        const details = document.getElementById('haa-exdr-zielbereich');
+        if (!details) return;
+        const zustand = hasaExdrListenansicht();
+        const suche = document.getElementById('haa-exdr-suche');
+        suche.value = zustand.suche;
+        details.open = zustand.offen;
+        details.ontoggle = () => {
+            if (zustand.offen !== details.open) zustand.neulesenAb = 0;
+            zustand.offen = details.open;
+            aktualisiereHasaExdrZielliste();
+        };
+        suche.oninput = () => {
+            zustand.suche = suche.value;
+            zustand.seite = 0;
+            zustand.treffer = null;
+            aktualisiereHasaExdrZielliste();
+        };
+        document.getElementById('haa-exdr-zurueck').onclick = () => {
+            zustand.seite--;
+            aktualisiereHasaExdrZielliste();
+        };
+        document.getElementById('haa-exdr-weiter').onclick = () => {
+            zustand.seite++;
+            aktualisiereHasaExdrZielliste();
+        };
+    }
+
+    function aktualisiereHasaExdrZielliste() {
+        const details = document.getElementById('haa-exdr-zielbereich');
+        if (!details?.open) return;
+        const zustand = hasaExdrListenansicht();
+        const jetzt = Date.now();
+        if (zustand.neulesenAb <= jetzt) {
+            const index = zustand.owner ? laden(hasaExdrZielindex(zustand.owner), []) : [];
+            const alteNamen = new Map(zustand.ziele.map(ziel => [ziel.key, ziel.name]));
+            zustand.ziele = index.slice().sort((a,b) => a.galaxy - b.galaxy || a.system - b.system).map(ziel => {
+                const key = hasaExdrSpeicherbasis(zustand.owner, ziel.galaxy, ziel.system);
+                // Ältere Indizes enthalten die Zielkoordinaten; der Name steht im Ankunftsbeleg.
+                const name = ziel.name ?? alteNamen.get(key) ?? laden(key + ':ankunft', null)?.name ?? '';
+                const koordinate = ziel.galaxy + ':' + ziel.system;
+                return { key, name, koordinate, suchtext: (koordinate + ' ' + name).toLocaleLowerCase('de-DE') };
+            });
+            zustand.neulesenAb = jetzt + 60000;
+            zustand.treffer = null;
+        }
+        if (!zustand.treffer) {
+            const suche = zustand.suche.trim().toLocaleLowerCase('de-DE').replace(/\s*:\s*/g, ':');
+            // Eine vollständige Koordinate soll nur das angegebene System finden.
+            const genau = /^\d+:\d+$/.test(suche);
+            zustand.treffer = suche ? zustand.ziele.filter(ziel =>
+                genau ? ziel.koordinate === suche : ziel.suchtext.includes(suche)) : zustand.ziele;
+        }
+        const gesamt = zustand.treffer.length;
+        const seiten = Math.max(1, Math.ceil(gesamt / HASA_EXDR_SEITENGROESSE));
+        zustand.seite = Math.min(Math.max(0, zustand.seite), seiten - 1);
+        const von = zustand.seite * HASA_EXDR_SEITENGROESSE;
+        const eintraege = zustand.treffer.slice(von, von + HASA_EXDR_SEITENGROESSE);
+        const inhalt = eintraege.map(ziel => {
+            const ankunft = laden(ziel.key + ':ankunft', null);
+            const blindSeit = laden(ziel.key + ':sichtverlust', null);
+            const fehlt = ankunft && blindSeit !== null && blindSeit >= ankunft.zeit;
+            return '<li>' + esc(ziel.koordinate + (ziel.name ? ' · ' + ziel.name : ''))
+                + ' <span style="color:#b6bcc5;">– ' + (fehlt ? 'Sicht verloren' : 'Ankunft gemeldet') + '</span></li>';
+        }).join('');
+        const liste = document.getElementById('haa-exdr-ziele');
+        if (liste.dataset.inhalt !== inhalt) {
+            liste.dataset.inhalt = inhalt;
+            liste.innerHTML = inhalt;
+        }
+        const status = document.getElementById('haa-exdr-zielstatus');
+        const text = gesamt ? (von + 1) + '–' + (von + eintraege.length) + ' von ' + gesamt
+            : zustand.suche.trim() ? 'Keine passenden Ziele' : 'Keine eigenen EXDR-Meldungen erfasst';
+        if (status.textContent !== text) status.textContent = text;
+        document.getElementById('haa-exdr-zurueck').disabled = zustand.seite === 0;
+        document.getElementById('haa-exdr-weiter').disabled = zustand.seite >= seiten - 1;
     }
 
     function leseHasaExdrSystem(scan) {
@@ -2157,25 +2395,57 @@
             const planet = zellen.find(zelle => zelle.textContent.trim() === 'Planet');
             if (!planet || (zellen[0].textContent.trim() !== '?'
                 && !zellen.some(zelle => zelle.textContent.trim() === 'Herrscher'))) continue;
-            const symbol = planet.previousElementSibling;
-            if (symbol && !symbol.textContent.trim()
-                && !symbol.querySelector('a, button, input, select, img, svg, [role="button"]')) {
-                return { element: symbol, zentriert: true };
-            }
-            return { element: planet, zentriert: false };
+            return planet;
         }
         // Andere Skins können die Spaltenüberschriften anders beschriften.
-        return { element: document.querySelector('.GalaxyContainerHeadText'), zentriert: false };
+        return document.querySelector('.GalaxyContainerHeadText');
+    }
+
+    function aktualisiereHasaExdrWiederflug(scan, info) {
+        const bisher = document.getElementById('haa-exdr-wiederflug');
+        const koordinate = scan.galaxy + ':' + scan.system;
+        const anbieten = scan.state === 'not_explored'
+            || (scan.state === 'visible' && info?.ankunft && !info.beleuchtet);
+        const galaxiesteuerung = document.getElementById('GalaxyContainerBodyBox');
+        if (!anbieten || !galaxiesteuerung) {
+            bisher?.remove();
+            return;
+        }
+        if (bisher?.dataset.system === koordinate && bisher.nextElementSibling === galaxiesteuerung) return;
+        bisher?.remove();
+        const leiste = document.createElement('div');
+        leiste.id = 'haa-exdr-wiederflug';
+        leiste.className = 'haa-exdr-wiederflug';
+        leiste.dataset.system = koordinate;
+        const link = document.createElement('a');
+        link.href = '/game/main/main.php?cmd=fleet#hasa-exdr-ziel=' + koordinate;
+        link.textContent = 'Flotte öffnen';
+        leiste.append('Erkundungsziel ' + koordinate + ' · ', link);
+        galaxiesteuerung.before(leiste);
+    }
+
+    function leseHasaExdrFlottenziel() {
+        if (new URLSearchParams(location.search).get('cmd') !== 'fleet') return '';
+        return location.hash.match(/^#hasa-exdr-ziel=(\d{1,3}:\d{1,5})$/)?.[1] || '';
     }
 
     function aktualisiereHasaExdrAnsicht(scan) {
+        if (scan.state === 'galaxy_pending') {
+            const koordinate = scan.galaxy + ':' + scan.system;
+            for (const id of ['haa-exdr-galaxielampe', 'haa-exdr-wiederflug', 'haa-exdr-archiv']) {
+                const element = document.getElementById(id);
+                if (element && element.dataset.system !== koordinate) element.remove();
+            }
+            return;
+        }
         const info = leseHasaExdrSystem(scan);
         if (info) speichereHasaExdrSichtung(scan, info);
         else HAA_EXDR_SICHTUNG = { id: null, element: null, zeit: Date.now() };
+        aktualisiereHasaExdrWiederflug(scan, info);
 
         let lampe = document.getElementById('haa-exdr-galaxielampe');
         if (scan.state === 'visible' && info?.ankunft) {
-            const { element, zentriert } = findeHasaExdrLampenplatz();
+            const element = findeHasaExdrLampenplatz();
             if (element && lampe?.parentElement !== element) {
                 lampe?.remove();
                 lampe = baueHasaExdrLampe(info.beleuchtet);
@@ -2183,7 +2453,7 @@
                 element.prepend(lampe);
             }
             if (lampe) {
-                lampe.toggleAttribute('data-zentriert', zentriert);
+                lampe.dataset.system = scan.galaxy + ':' + scan.system;
                 if (lampe.dataset.hell !== String(info.beleuchtet)) setzeHasaExdrLampe(lampe, info.beleuchtet);
             }
         } else {
@@ -2191,24 +2461,20 @@
         }
 
         const archiv = document.getElementById('haa-exdr-archiv');
-        const zeigeArchiv = scan.state === 'not_explored' && (info?.ankunft || info?.stand);
+        // Außerhalb des Spielformulars einfügen, damit kein Archiv die native Kopfzeile überdeckt.
+        const galaxiesteuerung = document.getElementById('GalaxyContainerBodyBox');
+        const zeigeArchiv = galaxiesteuerung && scan.state === 'not_explored' && (info?.ankunft || info?.stand);
         if (zeigeArchiv && !info.stand) ladeHasaExdrEigenenArchivstand(scan, info);
         const ansicht = zeigeArchiv ? info.key + ':' + (info.stand?.zeit || 0) + ':' + (info.ankunft?.zeit || 0) : '';
-        if (archiv?.dataset.schluessel === ansicht) return;
+        if (archiv?.dataset.schluessel === ansicht && archiv.previousElementSibling === galaxiesteuerung) return;
         archiv?.remove();
         if (!zeigeArchiv) return;
-
-        const keinZugriff = new RegExp('System\\s+' + scan.galaxy + '\\s*:\\s*' + scan.system
-            + '\\s+wurde\\s+noch\\s+nicht\\s+erforscht', 'i');
-        const hinweis = Array.from(document.querySelectorAll('td, p, div, span')).reverse().find(node =>
-            !node.closest('#haa-box, .MessageContainer') && node.textContent.length < 240
-            && keinZugriff.test(node.textContent) && ereignisIstSpieltext(node, false));
-        if (!hinweis) return;
 
         const panel = document.createElement('section');
         panel.id = 'haa-exdr-archiv';
         panel.className = 'haa-exdr-archiv';
         panel.dataset.schluessel = ansicht;
+        panel.dataset.system = scan.galaxy + ':' + scan.system;
         const stand = info.stand?.scan;
         const ueberschrift = document.createElement('strong');
         const name = stand?.systemName || info.ankunft?.name || '';
@@ -2221,22 +2487,22 @@
             : ' · noch keine Planetenansicht gespeichert');
         panel.append(status);
         if (stand) panel.insertAdjacentHTML('beforeend', baueHasaGalascannerTabelle(stand, hasaPrdrMarkenJeOrbit(stand), false));
-        if (hinweis.matches('td')) hinweis.append(panel);
-        else if (hinweis.matches('span')) (hinweis.closest('td') || hinweis.parentElement).append(panel);
-        else hinweis.after(panel);
+        galaxiesteuerung.after(panel);
     }
 
     function leseGalaxiesystemAusSichtbarerSeite() {
-        const kopfElement = document.querySelector('.GalaxyContainerHeadText');
+        const kopfElement = document.querySelector('#GalaxyContainerBodyBox .GalaxyContainerHeadText')
+            || document.querySelector('.GalaxyContainerHeadText');
         const kopfText = kopfElement ? String(kopfElement.textContent || '').replace(/\s+/g, ' ').trim() : '';
         const kopf = kopfText.match(
             /^(.*?)\s*\(System\s+(\d+)\s*:\s*(\d+)(?:\s+entdeckt\s+durch\s+(.+?))?\s*\)$/i
         );
 
         if (!kopf) {
-            const seitenText = String(document.body ? document.body.textContent : '');
-            const blind = !document.querySelector('.MessageContainer')
-                && seitenText.match(/System\s+(\d+)\s*:\s*(\d+)\s+wurde\s+noch\s+nicht\s+erforscht/i);
+            const sichtbarerKopf = kopfElement && !kopfElement.closest('.MessageContainer')
+                && ereignisIstSpieltext(kopfElement, false);
+            const blind = sichtbarerKopf
+                && kopfText.match(/^System\s+(\d+)\s*:\s*(\d+)\s+wurde\s+noch\s+nicht\s+erforscht[!.]?$/i);
             if (blind) {
                 return {
                     ok: true,
@@ -2259,32 +2525,37 @@
         }
 
         const planeten = [];
-        const tabelle = document.querySelector('table.OrbitTable');
-        if (tabelle) {
-            Array.from(tabelle.rows || []).forEach(function (zeile) {
-                const zellen = Array.from(zeile.cells || []);
-                if (zellen.length < 3) return;
-                const orbitText = String(zellen[0].textContent || '').trim();
-                if (!/^\d+$/.test(orbitText)) return;
-                const orbit = Number(orbitText);
-                if (orbit < 1 || orbit > 255) return;
-
-                const name = String(zellen[2].textContent || '').replace(/\s+/g, ' ').trim();
-                if (!name) return;
-
-                const typHtml = zellen[1].innerHTML || '';
-                const typFund = typHtml.match(/(?:\/planets\/|both_p_type=)([A-Z0-9_]+)/i);
-                const vollstaendig = zellen.length >= 7;
-                planeten.push({
-                    orbit: orbit,
-                    name: name,
-                    type: typFund ? typFund[1].toUpperCase() : 'unknown',
-                    ruler: vollstaendig ? (String(zellen[3].textContent || '').trim() || null) : null,
-                    alliance: vollstaendig ? (String(zellen[4].textContent || '').trim() || null) : null,
-                    status: vollstaendig ? (String(zellen[5].textContent || '').trim() || null) : null
-                });
-            });
+        const tabelle = (kopfElement.closest('#GalaxyContainerBodyBox') || document).querySelector('table.OrbitTable');
+        const zeilen = Array.from(tabelle?.rows || []);
+        if (!tabelle || !ereignisIstSpieltext(kopfElement, false) || !ereignisIstSpieltext(tabelle, false)
+            || !zeilen.some(zeile => zeile.cells.length >= 3 && /^\d+$/.test(text(zeile.cells[0])))) {
+            return { ok: false, state: 'galaxy_pending', safeToStore: false,
+                galaxy: Number(kopf[2]), system: Number(kopf[3]), planets: [],
+                message: 'Horizon lädt die Planetenansicht.' };
         }
+        zeilen.forEach(function (zeile) {
+            const zellen = Array.from(zeile.cells || []);
+            if (zellen.length < 3) return;
+            const orbitText = String(zellen[0].textContent || '').trim();
+            if (!/^\d+$/.test(orbitText)) return;
+            const orbit = Number(orbitText);
+            if (orbit < 1 || orbit > 255) return;
+
+            const name = String(zellen[2].textContent || '').replace(/\s+/g, ' ').trim();
+            if (!name) return;
+
+            const typHtml = zellen[1].innerHTML || '';
+            const typFund = typHtml.match(/(?:\/planets\/|both_p_type=)([A-Z0-9_]+)/i);
+            const vollstaendig = zellen.length >= 7;
+            planeten.push({
+                orbit: orbit,
+                name: name,
+                type: typFund ? typFund[1].toUpperCase() : 'unknown',
+                ruler: vollstaendig ? (String(zellen[3].textContent || '').trim() || null) : null,
+                alliance: vollstaendig ? (String(zellen[4].textContent || '').trim() || null) : null,
+                status: vollstaendig ? (String(zellen[5].textContent || '').trim() || null) : null
+            });
+        });
 
         return {
             ok: true,
@@ -2371,6 +2642,7 @@
         installiereHasaGalaxieMarkenStil();
         aktualisiereHasaExdrAnsicht(system);
         aktualisiereHasaExdrZielliste();
+        if (system.state === 'galaxy_pending') return;
         const tabelle = system.state === 'visible' ? document.querySelector('table.OrbitTable') : null;
         const scanner = document.getElementById('haa-prdr-scanner-tabelle');
         const archiv = document.querySelector('#haa-exdr-archiv table');
@@ -2407,8 +2679,10 @@
             + '.haa-exdr-lampe{display:inline-block;box-sizing:border-box;width:.82em;height:.82em;margin:0 .5em 0 .12em;'
             + 'vertical-align:middle;border:2px solid #e0e6ee;border-radius:50%;background:#344150;box-shadow:0 0 0 1px #243143}'
             + '.haa-exdr-lampe[data-hell="true"]{border:1px solid #18291b;background:#92fa55;box-shadow:0 0 0 1px #c5fdb0}'
-            + '.OrbitTable :is(td,th):has(>#haa-exdr-galaxielampe[data-zentriert]){text-align:center}'
-            + '#haa-exdr-galaxielampe[data-zentriert]{margin:0}'
+            + '.OrbitTable :is(td,th):has(>#haa-exdr-galaxielampe){position:relative}'
+            + '.OrbitTable :is(td,th)>#haa-exdr-galaxielampe{position:absolute;inset-inline-start:.35em;top:50%;transform:translateY(-50%);margin:0}'
+            + '.haa-exdr-wiederflug{margin:.4em 0;color:#e0e6ee}'
+            + '.haa-exdr-wiederflug a{display:inline-block;padding:.2em .55em;border:1px solid #687386;border-radius:.25em;background:#344150;color:#dcecff;font-weight:600}'
             + '.haa-exdr-archiv{max-width:42rem;margin:.5em 0;padding:.6em;border:1px solid #687386;background:#292d35;color:#c6cbd3}'
             + '.haa-exdr-archiv p{margin:.25em 0 .5em}.haa-exdr-archiv table{font-size:.92em}';
         document.head.appendChild(stil);
@@ -2634,6 +2908,8 @@
     }
 
     function verbindeGalascannerButtons() {
+        const exdrFlottenziel = document.getElementById('haa-exdr-flottenziel');
+        if (exdrFlottenziel) exdrFlottenziel.onfocus = () => exdrFlottenziel.select();
         const magazin = document.getElementById('haa-galaxymag');
         if (magazin) magazin.onclick = oeffneHasaMagazin;
         const listen = document.getElementById('haa-listen');
@@ -2763,12 +3039,17 @@
             + '<button id="haa-kampfbericht" type="button">Kampfberichte</button>'
             + '<button id="haa-adressbuch" type="button">Adressbuch</button>'
             + '</div></div>';
+        const traderWarning=baueHasaHaendlerWarnungHtml();
+        html+='<div id="haa-haendler-warnung" role="status"'+(traderWarning?'':' hidden')+' style="font-size:12px;white-space:normal;margin:4px 0 8px;padding:8px;border:2px solid #ef4444;border-radius:4px;color:#fecaca;">'+traderWarning+'</div>';
         const wasteWarning=baueHasaAbfallWarnungHtml();
         html+='<div id="haa-abfall-warnung" role="status"'+(wasteWarning?'':' hidden')+' style="font-size:12px;white-space:normal;margin:4px 0 8px;padding:8px;border:2px solid #ef4444;border-radius:4px;color:#fecaca;">'+wasteWarning+'</div>';
         const videoErinnerung=baueHasaVideoErinnerungHtml();
         html+='<div id="haa-video-erinnerung" role="status"'+(videoErinnerung?'':' hidden')+' style="font-size:12px;white-space:normal;overflow-wrap:anywhere;margin:4px 0 8px;padding:6px;border:1px solid #94752d;border-radius:4px;color:#ffdc85;">'+videoErinnerung+'</div>';
         const anmeldehinweis = HAA_ANMELDEHINWEIS || hasaAnmeldeProblemText();
         if (anmeldehinweis) html += '<div id="haa-anmeldehinweis" role="status" style="font-size:11px;white-space:normal;margin:3px 0 6px;">' + esc(anmeldehinweis) + '</div>';
+        const exdrZiel = leseHasaExdrFlottenziel();
+        if (exdrZiel) html += '<p style="margin:5px 0;"><label for="haa-exdr-flottenziel">Erkundungsziel</label> '
+            + '<input id="haa-exdr-flottenziel" readonly value="' + esc(exdrZiel) + '" style="width:7em;"></p>';
 
         return html;
     }
@@ -2797,7 +3078,12 @@
                 ? '<div style="font-size:.92em;color:#c6cbd3;">' + esc(anzeigeScan.galaxy + ':' + anzeigeScan.system
                     + (anzeigeScan.systemName ? ' · ' + anzeigeScan.systemName : '')) + '</div>'
                   + baueHasaGalascannerTabelle(anzeigeScan, marken, true, archiv) : '')
-            + '<details style="margin-top:5px;"><summary>Eigene EXDR-Ziele</summary><ul id="haa-exdr-ziele"></ul></details></div>';
+            + '<details id="haa-exdr-zielbereich" style="margin-top:5px;"><summary>Eigene EXDR-Ziele</summary>'
+            + '<div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:5px;">'
+            + '<input id="haa-exdr-suche" type="search" aria-label="EXDR-Ziele suchen" placeholder="System oder Koordinate" style="flex:1 1 11em;min-width:0;">'
+            + '<button id="haa-exdr-zurueck" type="button" aria-label="Vorherige Seite" title="Vorherige Seite" disabled>‹</button>'
+            + '<button id="haa-exdr-weiter" type="button" aria-label="Nächste Seite" title="Nächste Seite" disabled>›</button>'
+            + '<output id="haa-exdr-zielstatus" aria-live="polite"></output></div><ul id="haa-exdr-ziele"></ul></details></div>';
     }
 
     function baueHasaGalascannerTabelle(anzeigeScan, marken, scanner, archiv = !scanner) {
@@ -5556,6 +5842,298 @@ return box;
         }
         return html+'<small>Reihenfolge nach Voraussetzungen; keine Zusage des zeitlich schnellsten Wegs. Ressourcen, Energie und freie Bau-/Forschungsplätze vor dem Start im Spiel prüfen. Nach neu erfasstem Fortschritt wird die Liste angepasst.</small></section>';
     }
+    // Ausbauschwellen und Forschungswirkung nach primezahls Angaben und Kurts Spielabgleich.
+    const HASA_FLOTTENSTUFEN = [
+        { id: 'SPACESTATION', name: 'Raumstation', type: 'building', max: 22, schwellen: [[2, 1], [7, 2], [12, 4], [17, 8]] },
+        { id: 'SPACEPORT', name: 'Raumhafen', type: 'building', max: 18, schwellen: [[1, 1], [8, 2], [13, 4]] },
+        { id: 'NAVIGATIONTECH', name: 'Navigationstechnik', type: 'research', max: 31 },
+        { id: 'COMPUTERTECH', name: 'Computertechnik', type: 'research', max: 31 },
+        { id: 'COMMUNICATIONTECH', name: 'Kommunikationstechnik', type: 'research', max: 31 }
+    ];
+    const HASA_FLOTTENZAHL = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
+    const HASA_FLOTTEN_IST_ZAHL = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const HASA_FLOTTENSTATUS_NACHRICHT = 'hasa-flottenstatus-v1';
+
+    function parseHasaFlottenwert(wert) {
+        return /^\d{1,6}(?:[.,]\d{1,2})?$/.test(wert) ? Number(wert.replace(',', '.')) : null;
+    }
+
+    function leseHasaFlottenstatus(doc) {
+        for (const tabelle of doc.querySelectorAll('table')) {
+            const zeilen = Array.from(tabelle.rows);
+            const kopf = zeilen.findIndex(zeile => /^Gebäudeklasse\s*\/\s*Stufe$/i.test(text(zeile.cells[0])));
+            if (kopf < 0) continue;
+            const flotte = Array.from(zeilen[kopf].cells).findIndex(zelle => /^Flotten$/i.test(text(zelle)));
+            if (flotte < 1) continue;
+            const gebaeude = { SPACESTATION: 0, SPACEPORT: 0 };
+            const gesehen = new Set();
+            for (const zeile of zeilen.slice(kopf + 1)) {
+                const titel = text(zeile.cells[0]);
+                if (!titel) continue;
+                const anzahl = parseHasaFlottenwert(text(zeile.cells[flotte]));
+                if (/^Summe$/i.test(titel)) {
+                    if (anzahl !== null) return { anzahl, gebaeude };
+                    break;
+                }
+                const eintrag = titel.match(/^([A-Z][A-Z0-9_-]*)\s+(\d{1,3})$/i);
+                if (!eintrag || anzahl === null) break;
+                const id = eintrag[1].toUpperCase();
+                if (!Object.hasOwn(gebaeude, id)) continue;
+                if (gesehen.has(id)) break;
+                gesehen.add(id);
+                gebaeude[id] = Number(eintrag[2]);
+            }
+        }
+        return null;
+    }
+
+    function hasaFlottenPlanetKennung(doc) {
+        const auswahl = doc.querySelector('select.PlanetSelectBox');
+        const id = auswahl && String(auswahl.value || '').trim();
+        if (id) return 'id:' + id;
+        const name = hasaFlottenPlanetname(doc);
+        return name ? 'name:' + name : '';
+    }
+
+    function hasaFlottenPlanetname(doc) {
+        return text(doc.querySelector('.ResPlanetName') || doc.querySelector('select.PlanetSelectBox')?.selectedOptions?.[0]);
+    }
+
+    function installiereHasaFlottenstatistik() {
+        const opener = window.opener;
+        let spielseite, planet, planetname;
+        try {
+            if (opener?.location.pathname !== '/game/main/main.php') return;
+            spielseite = opener.document;
+            planet = hasaFlottenPlanetKennung(spielseite);
+            planetname = hasaFlottenPlanetname(spielseite);
+        } catch (_) { return; }
+        if (!planet) return;
+        let zuletzt = '';
+        const timer = setInterval(function () {
+            // Ein stehen gebliebenes Statistikfenster darf keine Werte nach einem Planetenwechsel übernehmen.
+            try {
+                if (opener.closed || opener.document !== spielseite || hasaFlottenPlanetKennung(spielseite) !== planet) {
+                    clearInterval(timer);
+                    return;
+                }
+                const docs = hasaAddressDocuments();
+                const planetImStatus = docs.map(hasaFlottenPlanetKennung).filter(Boolean);
+                if (planetImStatus.some(kennung => kennung.startsWith(planet.split(':', 1)[0] + ':') && kennung !== planet)) return;
+                if (planetname && docs.map(hasaFlottenPlanetname).some(name => name && name !== planetname)) return;
+                let beobachtung = null;
+                for (const doc of docs) {
+                    beobachtung = leseHasaFlottenstatus(doc);
+                    if (beobachtung) break;
+                }
+                if (!beobachtung) {
+                    zuletzt = '';
+                    return;
+                }
+                const fingerabdruck = JSON.stringify(beobachtung);
+                if (fingerabdruck === zuletzt) return;
+                zuletzt = fingerabdruck;
+                opener.postMessage({ typ: HASA_FLOTTENSTATUS_NACHRICHT, planet, ...beobachtung }, window.location.origin);
+            } catch (_) { clearInterval(timer); }
+        }, 750);
+    }
+
+    function leseHasaFlottenIstwert(planetKey) {
+        if (!planetKey) return null;
+        try { return JSON.parse(sessionStorage.getItem('hasa_flottenstatus_' + planetKey)); }
+        catch (_) { return null; }
+    }
+
+    function speichereHasaFlottenIstwert(planetKey, anzahl, gebaeude = null) {
+        if (!planetKey || !Number.isFinite(anzahl) || anzahl < 0 || anzahl > 999999) return false;
+        const stand = leseFlottenkapazitaetsstufen();
+        for (const objekt of HASA_FLOTTENSTUFEN) {
+            if (!gebaeude || objekt.type !== 'building') continue;
+            const stufe = gebaeude[objekt.id];
+            if (!Number.isInteger(stufe) || stufe < 0 || stufe > objekt.max) return false;
+            stand[objekt.id] = stufe;
+        }
+        try {
+            sessionStorage.setItem('hasa_flottenstatus_' + planetKey, JSON.stringify({
+                anzahl, gebaeude, stand, um: Date.now()
+            }));
+        } catch (_) { return false; }
+        return true;
+    }
+
+    function empfangeHasaFlottenstatistik(ereignis) {
+        const daten = ereignis.data;
+        if (ereignis.origin !== window.location.origin || daten?.typ !== HASA_FLOTTENSTATUS_NACHRICHT
+            || !istHasaFuerSitzungAktiv() || !daten.planet || daten.planet !== hasaFlottenPlanetKennung(document)) return;
+        try {
+            if (ereignis.source?.opener !== window || !ereignis.source.location.pathname.startsWith('/game/stat/')
+                || !daten.gebaeude || !speichereHasaFlottenIstwert(techTreeGebaeudeSpeicherKey(), daten.anzahl, daten.gebaeude)) return;
+        } catch (_) { return; }
+        // Nur die Karte neu lesen, damit Auswahl, Scrollposition und Planerliste stehen bleiben.
+        const karte = document.getElementById('haa-flottenkapazitaet');
+        if (karte) {
+            const offen = karte.querySelector('details').open;
+            const vorschau = Array.from(karte.querySelectorAll('input')).filter(feld => feld.value !== feld.defaultValue)
+                .map(feld => [feld.id, feld.value]);
+            const fokus = karte.contains(document.activeElement) ? document.activeElement.id : '';
+            karte.outerHTML = baueFlottenkapazitaetHtml();
+            document.querySelector('#haa-flottenkapazitaet details').open = offen;
+            for (const [id, wert] of vorschau) document.getElementById(id).value = wert;
+            verbindeFlottenkapazitaet();
+            if (fokus) document.getElementById(fokus)?.focus({ preventScroll: true });
+        }
+    }
+
+    function berechneFlottenkapazitaet(stufen) {
+        let basis = 0;
+        let wirksameForschung = 0;
+        for (const objekt of HASA_FLOTTENSTUFEN) {
+            const stufe = stufen[objekt.id];
+            if (!Number.isInteger(stufe) || stufe < 0 || stufe > objekt.max) return null;
+            if (objekt.schwellen) {
+                let beitrag = 0;
+                for (const [schwelle, wert] of objekt.schwellen) {
+                    if (stufe >= schwelle) beitrag = wert;
+                }
+                basis += beitrag;
+            } else {
+                wirksameForschung += Math.max(0, stufe - 1);
+            }
+        }
+        // In Fünfzehnteln rechnen und erst bei der Anzeige auf zwei Stellen runden.
+        return { basis, wirksameForschung, fuenfzehntel: basis * (15 + wirksameForschung) };
+    }
+
+    function naechsteWirksameFlottenstufe(objekt, stufe) {
+        if (stufe === null) return null;
+        if (objekt.schwellen) return objekt.schwellen.find(([schwelle]) => schwelle > stufe)?.[0] ?? null;
+        return stufe < objekt.max ? Math.max(2, stufe + 1) : null;
+    }
+
+    function leseFlottenkapazitaetsstufen() {
+        const forschung = laden(techTreeAktuellerStandKey(), {}) || {};
+        const forschungGelesen = Object.values(forschung).some(eintrag => eintrag?.type === 'research')
+            || HASA_FLOTTENSTUFEN.some(objekt => objekt.type === 'research' && forschung['id:' + objekt.id]);
+        return Object.fromEntries(HASA_FLOTTENSTUFEN.map(function (objekt) {
+            if (objekt.type === 'research' && !forschungGelesen) return [objekt.id, null];
+            const aktuell = ermittleErfuellungsstand({ ...objekt, level: 1 }).aktuell;
+            return [objekt.id, aktuell ?? (objekt.type === 'research' ? 0 : null)];
+        }));
+    }
+
+    function baueFlottenkapazitaetHtml() {
+        const stufen = leseFlottenkapazitaetsstufen();
+        const planetKey = techTreeGebaeudeSpeicherKey();
+        const planet = planetKey
+            ? text(document.querySelector('.ResPlanetName')) || findeAktuellenPlanetennamen() : '';
+        const ist = leseHasaFlottenIstwert(planetKey);
+        if (ist?.gebaeude) {
+            for (const objekt of HASA_FLOTTENSTUFEN.filter(eintrag => eintrag.type === 'building')) {
+                const gelesen = ermittleErfuellungsstand({ ...objekt, level: 1 });
+                if (stufen[objekt.id] === null || (gelesen.seenAt ?? 0) <= ist.um) stufen[objekt.id] = ist.gebaeude[objekt.id];
+            }
+        }
+        const istPasst = ist && HASA_FLOTTENSTUFEN.every(({ id }) =>
+            ist.stand[id] === null || stufen[id] === null || ist.stand[id] === stufen[id]);
+        const felder = HASA_FLOTTENSTUFEN.map(function (objekt) {
+            const id = 'haa-flottenstufe-' + objekt.id;
+            return '<tr><th scope="row"><label for="' + id + '">' + objekt.name + '</label></th>'
+                + '<td><input id="' + id + '" type="number" min="0" max="' + objekt.max + '" step="1" value="'
+                + esc(stufen[objekt.id] ?? '') + '" placeholder="–" style="width:4em;"></td>'
+                + '<td data-naechste-flottenstufe="' + objekt.id + '" style="color:#c6d9df;"></td></tr>';
+        }).join('');
+        return '<section id="haa-flottenkapazitaet" aria-labelledby="haa-flottenkapazitaet-titel" style="margin:3px 0 9px;border:1px solid #40646b;border-radius:6px;background:#1a2930;">'
+            + '<div style="padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">'
+            + '<div><strong id="haa-flottenkapazitaet-titel" style="color:#d7f0f3;">Flottenkapazität</strong>'
+            + '<div style="font-size:11px;color:#c6d9df;">' + esc(planet || 'Aktueller Planet nicht erkannt') + '</div></div>'
+            + '<div role="status" style="text-align:right;"><strong data-flottenkapazitaet-wert data-ist="' + (istPasst ? esc(ist.anzahl) : '') + '" data-ist-quelle="' + (istPasst && ist.gebaeude ? 'Gebäudestatus' : 'Spielwert eingetragen') + '" style="font-size:20px;color:#a6eaf0;">–</strong>'
+            + ' <span style="font-size:11px;color:#c6d9df;">Flotten</span><div data-flottenkapazitaet-status style="font-size:11px;color:#c6d9df;"></div></div></div>'
+            + '<details style="border-top:1px solid #40646b;"><summary style="padding:5px 10px;cursor:pointer;color:#d7f0f3;">Stufen &amp; Ausbau vergleichen</summary>'
+            + '<div style="padding:0 10px 8px;overflow-x:auto;">'
+            + '<p style="font-size:11px;color:#c6d9df;margin:0 0 5px;">Die Ausbauformel ist im Spiel noch nicht vollständig verifiziert.</p>'
+            + '<table style="width:100%;border-spacing:4px;text-align:left;">'
+            + '<thead style="color:#c6d9df;"><tr><th scope="col">Gebäude / Forschung</th><th scope="col">Stufe</th><th scope="col">Zuwachs laut Formel</th></tr></thead><tbody>'
+            + felder + '</tbody></table><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px;">'
+            + '<button type="button" data-flottenkapazitaet-reset>Ist-Stand übernehmen</button>'
+            + '<button type="button" data-flottenkapazitaet-maximum>Vollausbau im Modell (84 Flotten)</button>'
+            + (planetKey ? '<button type="button" data-flottenkapazitaet-ist>Spielwert eintragen</button>' : '') + '</div>'
+            + '<p data-flottenkapazitaet-abgleich hidden style="font-size:11px;color:#c6d9df;margin:7px 0 0;"></p>'
+            + '<p style="font-size:11px;color:#c6d9df;margin:7px 0 0;">Raumstation und Raumhafen ergeben den Basiswert. Ab Stufe 2 bringt jede Forschungsstufe zusätzlich 1/15 des Basiswerts.</p>'
+            + '</div></details></section>';
+    }
+
+    function verbindeFlottenkapazitaet() {
+        const karte = document.getElementById('haa-flottenkapazitaet');
+        if (!karte) return;
+        const zeilen = HASA_FLOTTENSTUFEN.map(objekt => ({
+            objekt,
+            feld: karte.querySelector('#haa-flottenstufe-' + objekt.id),
+            naechste: karte.querySelector('[data-naechste-flottenstufe="' + objekt.id + '"]')
+        }));
+        const wert = karte.querySelector('[data-flottenkapazitaet-wert]');
+        const status = karte.querySelector('[data-flottenkapazitaet-status]');
+        const abgleich = karte.querySelector('[data-flottenkapazitaet-abgleich]');
+        function aktualisieren() {
+            const stufen = Object.fromEntries(zeilen.map(({ objekt, feld }) => [
+                objekt.id, feld.value === '' || !feld.validity.valid ? null : feld.valueAsNumber
+            ]));
+            const planstufen = { ...stufen };
+            const luecken = HASA_FLOTTENSTUFEN.filter(({ type, id }) => type === 'building' && stufen[id] === null);
+            const hatGebaeude = luecken.length < 2;
+            for (const { id } of luecken) planstufen[id] = 0;
+            const ungueltig = zeilen.some(({ feld }) => !feld.validity.valid);
+            const ergebnis = hatGebaeude && !ungueltig ? berechneFlottenkapazitaet(planstufen) : null;
+            const vorschau = zeilen.some(({ feld }) => feld.value !== feld.defaultValue);
+            const spielwert = !vorschau && wert.dataset.ist !== '' ? Number(wert.dataset.ist) : null;
+            wert.textContent = spielwert !== null ? HASA_FLOTTEN_IST_ZAHL.format(spielwert)
+                : ergebnis ? (luecken.length ? '≥ ' : '') + HASA_FLOTTENZAHL.format(ergebnis.fuenfzehntel / 15) : '–';
+            status.textContent = spielwert !== null ? 'Ist-Wert · ' + wert.dataset.istQuelle
+                : ergebnis ? (vorschau ? 'Vorschau nach Formel' : 'Formelwert') + (luecken.length ? ' · ' + luecken[0].name + ' fehlt im Datenstand' : ' · Basis ' + ergebnis.basis)
+                    : ungueltig ? 'Stufenbereich prüfen' : 'Gebäudestatus → Flotte öffnen oder Stufen eintragen';
+            const formelwert = ergebnis ? HASA_FLOTTEN_IST_ZAHL.format(ergebnis.fuenfzehntel / 15) : '';
+            abgleich.hidden = spielwert === null || luecken.length > 0 || !ergebnis || formelwert === wert.textContent;
+            abgleich.textContent = abgleich.hidden ? '' : 'Bei diesen Stufen ergibt die Ausbauformel ' + formelwert + '. Oben steht der Spielwert.';
+            for (const { objekt, naechste } of zeilen) {
+                const stufe = stufen[objekt.id];
+                const ziel = naechsteWirksameFlottenstufe(objekt, stufe);
+                if (ziel === null) {
+                    naechste.textContent = stufe === null ? '–' : 'Kein weiterer Zuwachs';
+                    continue;
+                }
+                const nachAusbau = ergebnis && berechneFlottenkapazitaet({ ...planstufen, [objekt.id]: ziel });
+                const diff = nachAusbau ? nachAusbau.fuenfzehntel - ergebnis.fuenfzehntel : null;
+                naechste.textContent = diff === 0 ? 'Gebäudebasis fehlt'
+                    : 'Stufe ' + ziel + (diff === null ? '' : ' · +' + HASA_FLOTTENZAHL.format(diff / 15));
+            }
+        }
+        karte.addEventListener('input', aktualisieren);
+        karte.querySelector('[data-flottenkapazitaet-reset]').onclick = function () {
+            for (const { feld } of zeilen) feld.value = feld.defaultValue;
+            aktualisieren();
+        };
+        karte.querySelector('[data-flottenkapazitaet-maximum]').onclick = function () {
+            for (const { objekt, feld } of zeilen) {
+                feld.value = objekt.schwellen?.[objekt.schwellen.length - 1][0] ?? objekt.max;
+            }
+            aktualisieren();
+        };
+        const spielwertKnopf = karte.querySelector('[data-flottenkapazitaet-ist]');
+        if (spielwertKnopf) spielwertKnopf.onclick = function () {
+            const eingabe = window.prompt('Summe aus Gebäudestatus → Flotte', wert.dataset.ist.replace('.', ','));
+            if (eingabe === null) return;
+            const anzahl = parseHasaFlottenwert(eingabe.trim());
+            if (anzahl === null || !speichereHasaFlottenIstwert(techTreeGebaeudeSpeicherKey(), anzahl)) {
+                window.alert('Bitte einen gültigen Flottenwert eingeben, zum Beispiel 2,60.');
+                return;
+            }
+            wert.dataset.ist = String(anzahl);
+            wert.dataset.istQuelle = 'Spielwert eingetragen';
+            for (const { feld } of zeilen) feld.value = feld.defaultValue;
+            aktualisieren();
+        };
+        aktualisieren();
+    }
+
     function baueTechTreeTestHtml() {
         const previous = HAA_PLAN_LESEKONTEXT;
         HAA_PLAN_LESEKONTEXT = { reads: new Map(), planetErmittelt: false, planetKey: null };
@@ -5576,7 +6154,7 @@ return box;
         const unbekannt = bewertet.filter(function (req) { return req.aktuell === null; });
         const erledigt = bewertet.filter(function (req) { return req.erledigt; });
         const sichtbar = erledigteZeigen ? bewertet : bewertet.filter(function(req) { return !req.erledigt; });
-        let html = baueStanNavigationHtml();
+        let html = baueFlottenkapazitaetHtml() + baueStanNavigationHtml();
         if (!zielId) return html + '<div style="margin-top:8px;color:#aaa;">Nach dem STAN-Import ein Ziel auswählen.</div>';
         html += '<div style="margin-top:9px;border-top:1px solid #555;padding-top:7px;">';
         html += '<div style="font-size:12px;margin-bottom:5px;">Zielstufe: <input id="haa-techtree-zielstufe" type="number" min="1" max="999" value="' + esc(zielStufe) + '" style="width:65px;"> · Gebäude: aktueller Planet · Forschung: planetenübergreifend</div>';
@@ -5608,6 +6186,7 @@ return box;
     }
 
     function verbindeTechTreeTestButtons() {
+        verbindeFlottenkapazitaet();
         const neuEinlesen = document.getElementById('haa-stand-neueinlesen');
         if (neuEinlesen) neuEinlesen.onclick = techTreeSpielstandNeuEinlesen;
         const stanBtn = document.getElementById('haa-stan-import');
@@ -6018,6 +6597,7 @@ return box;
         verbindeBaualarmButtons(ziel, baueBox);
         verbindeForschungsalarmButtons(forschung, baueBox);
         verbindeGalascannerButtons();
+        verbindeHasaExdrZielliste();
         aktualisierePrdrSymboleInGalaxie();
         aktualisiereBauMarkierungen();
     }
@@ -6365,9 +6945,14 @@ return box;
         return Math.max(0, basisSekunden - vergangen);
     }
 
+    function istForschungsauftrag(info) {
+        const forschung = /^(forschung|research)$/i;
+        return forschung.test(info?.typ || '') || forschung.test(info?.bereich || '');
+    }
+
     function ladeBauUeberwachung() {
         const daten = laden(STORAGE_BAUUEBERWACHUNG, null);
-        if (!daten || typeof daten !== 'object' || Array.isArray(daten)) {
+        if (!daten || typeof daten !== 'object' || Array.isArray(daten) || istForschungsauftrag(daten)) {
             return null;
         }
 
@@ -6383,8 +6968,7 @@ return box;
         const planetNichtErkannt = !gespeicherterPlanet
             || /^planet nicht erkannt$/i.test(gespeicherterPlanet)
             || /^aktueller planet$/i.test(gespeicherterPlanet);
-        const istForschung = String(daten.typ || '').toLowerCase() === 'forschung';
-        const reparierterPlanet = !istForschung && planetNichtErkannt && !/^planet nicht erkannt$/i.test(aktuellerPlanet)
+        const reparierterPlanet = planetNichtErkannt && !/^planet nicht erkannt$/i.test(aktuellerPlanet)
             ? aktuellerPlanet
             : (gespeicherterPlanet || 'Planet nicht erkannt');
 
@@ -6421,7 +7005,7 @@ return box;
     }
 
     function speichereBauUeberwachung(info) {
-        if (!info) {
+        if (!info || istForschungsauftrag(info)) {
             return null;
         }
 
@@ -6468,7 +7052,7 @@ return box;
     }
 
     function bauInfoPasstZuUeberwachung(info, ziel) {
-        if (!info || !ziel) {
+        if (!info || !ziel || istForschungsauftrag(info) || istForschungsauftrag(ziel)) {
             return false;
         }
 
@@ -6481,12 +7065,7 @@ return box;
             return false;
         }
 
-        const istForschung = String(info.typ || ziel.typ || '').toLowerCase() === 'forschung';
-
-        // Forschung gilt reichsweit. Der Planet entscheidet deshalb nicht,
-        // ob ein gespeicherter Forschungsauftrag zum sichtbaren Auftrag passt.
-        if (!istForschung
-                && planetA && planetB
+        if (planetA && planetB
                 && planetA !== 'planet nicht erkannt'
                 && planetB !== 'planet nicht erkannt'
                 && planetA !== planetB) {
@@ -7531,7 +8110,7 @@ return box;
 
     function setzeKreisAnTitel(kandidat, ziel) {
         const titelEl = kandidat && kandidat.titelEl;
-        if (!titelEl || !titelEl.parentNode) return;
+        if (!titelEl || !titelEl.parentNode || istForschungsauftrag(kandidat.info)) return;
 
         const markiert = ziel && bauInfoPasstZuUeberwachung(kandidat.info, ziel);
 
@@ -7539,12 +8118,9 @@ return box;
         btn.className = 'haa-watch-circle';
         btn.type = 'button';
         btn.textContent = markiert ? '◉' : '○';
-        const istForschung = String(kandidat.info.typ || '').toLowerCase() === 'forschung';
         btn.title = markiert
             ? 'Überwachung beenden: ' + kandidat.info.name
-            : (istForschung
-                ? 'Diese Forschung überwachen: ' + kandidat.info.name
-                : 'Diesen Bau überwachen: ' + kandidat.info.name + ' auf ' + kandidat.info.planet);
+            : 'Diesen Bau überwachen: ' + kandidat.info.name + ' auf ' + kandidat.info.planet;
 
         btn.style.display = 'inline-flex';
         btn.style.alignItems = 'center';
@@ -7660,7 +8236,6 @@ return box;
         };
 
         speichern(STORAGE_FORSCHUNGSUEBERWACHUNG, ziel);
-        setBaualarmAn(true);
         return ziel;
     }
 
@@ -7673,10 +8248,13 @@ return box;
     }
 
     function migriereAlteForschungsUeberwachung() {
-        const alt = ladeBauUeberwachung();
-        if (!alt || String(alt.typ || '').toLowerCase() !== 'forschung') return;
-        speichereForschungsUeberwachung(alt);
-        speichern(STORAGE_BAUUEBERWACHUNG, null);
+        const alt = laden(STORAGE_BAUUEBERWACHUNG, null);
+        if (!istForschungsauftrag(alt)) return;
+        const sekunden = berechneGespeicherteRestsekunden(alt);
+        if (!ladeForschungsUeberwachung() && alt.status === 'laeuft' && sekunden > 0) {
+            speichereForschungsUeberwachung({ ...alt, sekunden });
+        }
+        beendeBauUeberwachung();
     }
 
     function findeLaufendeForschungAusSeite() {
@@ -8825,8 +9403,10 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         HAA_PRDR_SYSTEME.clear();
         HAA_EXDR_SICHTUNG = null;
         HAA_EXDR_REGISTER_BENUTZER = null;
+        HAA_EXDR_LISTENANSICHT = null;
+        HAA_EXDR_INDEXSTAND = null;
         HAA_EXDR_ARCHIV_ANFRAGEN.clear();
-        document.querySelectorAll('.haa-exdr-lampe, .haa-exdr-archiv').forEach(element => element.remove());
+        document.querySelectorAll('.haa-exdr-lampe, .haa-exdr-archiv, .haa-exdr-wiederflug').forEach(element => element.remove());
         document.getElementById('haa-prdr-symbole-stil')?.remove();
         HAA_START_GELAUFEN = false;
         baueHasaBereitschaft();
@@ -8866,8 +9446,11 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
 
     if(location.pathname.startsWith('/game/stat/')){
         // Passive statistics reader only. Never inserts the full game overlay here.
-        setTimeout(installiereHasaAdressbuch,1000);return;
+        setTimeout(installiereHasaAdressbuch,1000);
+        installiereHasaFlottenstatistik();
+        return;
     }
+    window.addEventListener('message', empfangeHasaFlottenstatistik);
     window.addEventListener('resize', halteHasaFensterSichtbar);
     window.addEventListener('load', starteSicher);
     setTimeout(starteSicher, 800);
