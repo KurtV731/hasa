@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.18
+// @version      1.4.0-alpha.19
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -227,7 +227,7 @@
     ]);
 
     const HASA_VERSION = '1.4.0 Alpha 17';
-    const HASA_BUILD_LABEL = '1.4.0-alpha18-haendlerfarben';
+    const HASA_BUILD_LABEL = '1.4.0-alpha19-haendleralarm';
     const HASA_RUNDE = 8;
     const HASA_RUNDE_SCHLUESSEL = 'runde8';
     // Die MariaDB und sämtliche Schreibendpunkte trennen Runde 7 und 8 jetzt
@@ -1000,6 +1000,7 @@
     }
 
     function aktualisiereHasaEreignisAnzeige() {
+        aktualisiereHasaHaendlerWarnung();
         aktualisiereHasaVideoErinnerung();
         aktualisiereHasaAbfallWarnung();
         const element = document.getElementById('haa-ereignis-register');
@@ -1303,6 +1304,75 @@
         const html=baueHasaAbfallWarnungHtml();node.hidden=!html;
         if(node.dataset.inhalt!==html){node.dataset.inhalt=html;node.innerHTML=html;}
     }
+    // HAA_TRADER_WARNING_BEGIN: 24 Stunden laut Horizon-Wiki; keine automatische Handelsaktion.
+    const STORAGE_HAENDLER_WARNUNGEN = 'hasa_haendler_warnungen_v1_' + HASA_RUNDE_SCHLUESSEL;
+    const HASA_HAENDLER_DAUER = 24 * 3600000;
+    function hasaHaendlerWarnmodell(records, owner, round, now) {
+        if (!owner) return [];
+        const seen=new Set(), events=[];
+        for(const e of (Array.isArray(records)?records:[])){
+            if(!e || String(e.ownerId)!==String(owner) || e.round!==round || !e.systemEvent || !e.messageId
+                || !['Fliegender Händler','Handel mit fliegendem Händler'].includes(e.subject))continue;
+            const p=e.position;
+            if(!p || !Number.isInteger(p.galaxy) || p.galaxy<1 || !Number.isInteger(p.system) || p.system<0
+                || !Number.isInteger(p.orbit) || p.orbit<1)continue;
+            const at=hasaMotivationStartzeit(e.reportedTimeText), id=String(e.messageId);
+            if(at===null || at>now || at<=now-HASA_HAENDLER_DAUER || seen.has(id))continue;
+            seen.add(id);
+            events.push({e,at,id,pos:[p.galaxy,p.system,p.orbit].join(':')});
+        }
+        events.sort((a,b)=>a.at-b.at || Number(a.e.subject!=='Fliegender Händler')-Number(b.e.subject!=='Fliegender Händler'));
+        const pending=[];
+        for(const item of events){
+            if(item.e.subject==='Fliegender Händler'){
+                pending.push({...item,endsAt:item.at+HASA_HAENDLER_DAUER,closed:false});
+            }else{
+                // Eine bestätigte Transaktion beendet genau einen passenden Besuch.
+                for(let i=pending.length-1;i>=0;i--){
+                    const offer=pending[i];
+                    if(!offer.closed && offer.pos===item.pos && item.at>=offer.at && item.at<offer.endsAt){
+                        offer.closed=true;break;
+                    }
+                }
+            }
+        }
+        return pending.filter(x=>!x.closed && x.endsAt>now && x.endsAt-now<=3600000)
+            .sort((a,b)=>a.endsAt-b.endsAt);
+    }
+    function hasaHaendlerWarnungen(now) {
+        return hasaHaendlerWarnmodell(laden(STORAGE_EREIGNIS_REGISTER,[]),ereignisScannerBenutzer(),HASA_RUNDE,now);
+    }
+    function baueHasaHaendlerWarnungHtml(rows=hasaHaendlerWarnungen(Date.now()),now=Date.now()) {
+        if(!rows.length)return '';
+        let html='<strong>⚠ Händler läuft bald ab!</strong>';
+        for(const x of rows){
+            html+='<div style="margin-top:3px;">'+esc(x.e.planetName||'Planet unbekannt')+' ('+esc(x.pos)+') · noch '
+                +Math.max(1,Math.ceil((x.endsAt-now)/60000))+' Min. (laut Wiki-Frist)</div>';
+        }
+        return html+'<a href="https://horiversum.org/game/main/main.php?cmd=message" style="color:#9dcbff;">Nachrichten im Spiel öffnen</a>';
+    }
+    function aktualisiereHasaHaendlerWarnung() {
+        const now=Date.now(),owner=ereignisScannerBenutzer();
+        const rows=owner?hasaHaendlerWarnungen(now):[];
+        const node=document.getElementById('haa-haendler-warnung');
+        if(node){
+            const html=baueHasaHaendlerWarnungHtml(rows,now);node.hidden=!html;
+            if(node.dataset.inhalt!==html){node.dataset.inhalt=html;node.innerHTML=html;}
+        }
+        if(!rows.length || !document.body)return;
+        // Persistente Quittierung: nur ein Ton pro Besuch, auch nach erneutem Laden.
+        const old=laden(STORAGE_HAENDLER_WARNUNGEN,{})||{};
+        const acknowledged=Object.fromEntries(Object.entries(old).filter(([,expiry])=>Number.isFinite(expiry)&&expiry>now-HASA_HAENDLER_DAUER));
+        const fresh=rows.filter(x=>!Object.prototype.hasOwnProperty.call(acknowledged,owner+':'+x.id));
+        if(!fresh.length)return;
+        for(const x of fresh)acknowledged[owner+':'+x.id]=x.endsAt;
+        speichern(STORAGE_HAENDLER_WARNUNGEN,acknowledged);
+        const details=fresh.map(x=>(x.e.planetName||x.pos)+' – noch '+Math.max(1,Math.ceil((x.endsAt-now)/60000))+' Min.').join('; ');
+        zeigeHasaAlarmBanner('Händler läuft bald ab! '+details,true);
+        spieleAlarmfolge(1);
+    }
+    // HAA_TRADER_WARNING_END
+
     function hasaAscensionFreigeschaltet() {
         const owner=ereignisScannerBenutzer();if(!owner)return false;
         return (laden(STORAGE_EREIGNIS_REGISTER,[])||[]).some(e=>String(e.ownerId)===String(owner)&&e.round===HASA_RUNDE&&e.systemEvent&&e.messageId&&/^Aufstiegspfad Enthüllt$/i.test(e.subject||'')&&hasaMotivationStartzeit(e.reportedTimeText)!==null&&hasaMotivationStartzeit(e.reportedTimeText)<=Date.now());
@@ -2969,6 +3039,8 @@
             + '<button id="haa-kampfbericht" type="button">Kampfberichte</button>'
             + '<button id="haa-adressbuch" type="button">Adressbuch</button>'
             + '</div></div>';
+        const traderWarning=baueHasaHaendlerWarnungHtml();
+        html+='<div id="haa-haendler-warnung" role="status"'+(traderWarning?'':' hidden')+' style="font-size:12px;white-space:normal;margin:4px 0 8px;padding:8px;border:2px solid #ef4444;border-radius:4px;color:#fecaca;">'+traderWarning+'</div>';
         const wasteWarning=baueHasaAbfallWarnungHtml();
         html+='<div id="haa-abfall-warnung" role="status"'+(wasteWarning?'':' hidden')+' style="font-size:12px;white-space:normal;margin:4px 0 8px;padding:8px;border:2px solid #ef4444;border-radius:4px;color:#fecaca;">'+wasteWarning+'</div>';
         const videoErinnerung=baueHasaVideoErinnerungHtml();
