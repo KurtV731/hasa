@@ -1,0 +1,50 @@
+name: HASA Händler Live-Integration prüfen
+on:
+  push:
+    branches:
+      - deploy/haendler-live-20270101
+permissions:
+  contents: read
+jobs:
+  php-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP Syntax und fachliche Regression
+        shell: bash
+        run: |
+          php -v
+          php -l '02 Website/api/events-service.php'
+          php -l '02 Website/api/event-catalog.php'
+          php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          require '02 Website/api/events-service.php';
+          require '02 Website/api/event-catalog.php';
+          function hasaAuthEscape(string $s): string {return htmlspecialchars($s, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');}
+          function check(bool $ok,string $label): void {if(!$ok){fwrite(STDERR,"FAIL: ".$label.PHP_EOL);exit(1);}echo "PASS: ".$label.PHP_EOL;}
+          $offers=implode("\n",["Bis zu 50'000 Metall für nur 20'945 Treibstoff.","Bis zu 50'000 Metall für nur 35'500 Minerale.","Bis zu 50'000 Minerale für nur 70'423 Metall.","Bis zu 50'000 Minerale für nur 29'500 Treibstoff.","Bis zu 60'000 Treibstoff für nur 143'232 Metall.","Bis zu 60'000 Treibstoff für nur 101'695 Minerale."]);
+          $receipt="Auf ihrer Kolonie \"Ikan\" ist der Handel mit einem fliegenden Händler zur beiderseitigen Zufriedenheit abgeschlossen worden. Sie erhielten 50'000 Mineralien für 70'423 Metall geliefert.";
+          $visit=['id'=>1,'subject'=>'Fliegender Händler','reported_game_time'=>'31.12.2026 12:10:18','reported_order'=>'20261231121018','planet_name'=>'Ikan','galaxy_number'=>1,'system_number'=>191,'orbit_position'=>6,'details_text'=>$offers];
+          $trade=array_replace($visit,['id'=>2,'subject'=>'Handel mit fliegendem Händler','reported_game_time'=>'31.12.2026 18:06:59','reported_order'=>'20261231180659','details_text'=>$receipt]);
+          check(count(hasaTraderOffers($offers))===6,'alle sechs Originalangebote');
+          check(hasaTraderReceipt($receipt)===['receive'=>'Minerale','amount'=>50000,'pay'=>'Metall','cost'=>70423],'Original-Abschluss korrekt gelesen');
+          check(hasaTraderReceipt($offers)===null,'Angebot ist kein Umsatz');
+          check(count(hasaTraderOffers(hasaTraderKeepOffers($offers,'Bericht nicht mehr verfügbar.')))===6,'ursprüngliche Angebote bleiben erhalten');
+          $model=hasaTraderHistoryModel([$visit,$trade],0);
+          check($model['total']===1&&$model['completed']===1&&$model['received']['Minerale']===50000&&$model['paid']['Metall']===70423,'Besuch und Handel getrennt zählen');
+          check(isset($model['visits'][0]['receipt'])&&count($model['unassigned'])===0,'passender Besuch auf Ikan');
+          $html=hasaEventFamilyHtml(hasaEventFamily('trader'),[],$model,8,0);
+          check(str_contains($html,'Händler Nr. 1')&&str_contains($html,'50.000')&&str_contains($html,'70.423')&&str_contains($html,'gewählt'),'Händlerdatenblatt inklusive gewähltem Angebot');
+          $other=array_replace($trade,['orbit_position'=>9]);
+          $model=hasaTraderHistoryModel([$visit,$other],0);
+          check(!isset($model['visits'][0]['receipt'])&&count($model['unassigned'])===1&&$model['completed']===1,'keine Zuordnung über Planetengrenzen');
+          $head=array_replace($trade,['details_text'=>null]);
+          $model=hasaTraderHistoryModel([$visit,$head],0);
+          check($model['total']===1&&$model['completed']===0&&$model['unread']===1,'Kopfmeldung ohne Mengen');
+          $empty=hasaTraderHistoryModel([],0);
+          check($empty['total']===0&&str_contains(hasaEventFamilyHtml(hasaEventFamily('trader'),[],$empty,8,0),'Noch kein Händlerbesuch'),'leere Statistik');
+          $matrix=hasaEventMatrixHtml([],[],8);
+          check(str_contains($matrix,'Motivationsvideo')&&!function_exists('hasaReceivedVideoCount'),'bisherige Live-Videoanzeige erhalten');
+          check(hasaEventFamily('mineral')['group']===1,'sonstige Ereignisse unverändert');
+          PHP
