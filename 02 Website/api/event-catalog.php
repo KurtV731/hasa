@@ -794,32 +794,12 @@ function hasaEventMatrixCell(array $family,?array $row,int $round): string
     $tip=$meaning.' · '.$row['subject'].' · '.($row['reported_game_time']??'Zeit unbekannt');
     return '<td class="event-mark"><a href="'.$url.'" aria-label="'.$esc($family['title'].': '.$tip).'" title="'.$esc($tip).'">'.$symbol.'</a></td>';
 }
-function hasaReceivedVideoCount(PDO $pdo, int $userId): int
-{
-    // Pro Besitzer, Runde und Nachrichten-ID steht genau eine Originalmeldung in der Datenbank.
-    $query = $pdo->prepare(
-        'SELECT COUNT(*) FROM hasa_event_reports WHERE owner_user_id=? AND system_event=1 AND subject=?'
-    );
-    $query->execute([$userId, 'Motivationsvideo verfügbar']);
-    return (int)$query->fetchColumn();
-}
-
-function hasaVideoCounterHtml(int $count, int $round, bool $standalone = false): string
-{
-    $heading = $standalone ? 'h1' : 'h2';
-    return '<section aria-label="Motivationsvideos"><'.$heading.'>Motivationsvideos</'.$heading.'>'
-        .'<p><strong style="font-size:2rem">'.number_format($count, 0, ',', '.').'</strong> seit Aufzeichnungsbeginn</p>'
-        .'<p><a style="display:inline-block;border:1px solid currentColor;border-radius:.35rem;padding:.45rem .7rem" '
-        .'href="events.php?view=videos&amp;round='.$round.'&amp;stats=1">Statistik anzeigen</a></p></section>';
-}
-
-function hasaEventMatrixHtml(array $summary,array $rows,int $round,array $observedPlanets=[],?int $videoCount=null): string
+function hasaEventMatrixHtml(array $summary,array $rows,int $round,array $observedPlanets=[]): string
 {
     $model=hasaEventMatrixModel($rows,$observedPlanets);$planets=$model['planets'];$cells=$model['cells'];$esc='hasaAuthEscape';
     $groups=[1=>'Positive Ereignisse · planetengebunden',2=>'Positive Ereignisse · Account',3=>'Negative Ereignisse · planetengebunden',4=>'Negative Ereignisse · Account'];
     $html='<style>body{max-width:1500px}.event-scroll{overflow-x:auto;max-width:100%;margin-bottom:1.4rem}.event-matrix{border-collapse:collapse;width:100%;font-size:.94rem}.event-matrix th,.event-matrix td{border:1px solid #64748b;padding:.35rem .55rem}.event-matrix thead th{text-align:left;background:#1f2937}.event-matrix th[scope=row]{text-align:left;font-weight:normal;min-width:260px}.event-mark{text-align:center;min-width:90px}.event-matrix caption{text-align:left;font-size:1.1rem;font-weight:bold;padding:.5rem 0}.event-matrix a{text-decoration:none}.event-facts{display:grid;grid-template-columns:minmax(120px,180px) 1fr;gap:.55rem 1rem}.event-facts dt{font-weight:bold}.event-facts dd{margin:0}@media(max-width:600px){.event-facts{display:block}.event-facts dd{margin:.2rem 0 1rem}}@media print{.event-scroll{overflow:visible}.event-matrix{font-size:10pt}}</style>';
     $html.='<h1>Ereignisübersicht</h1><p>Privat · Meldungsstand der letzten 30 Tage. Ereignisnamen öffnen das zugehörige Datenblatt mit Verlauf.</p>';
-    if ($videoCount !== null) $html .= hasaVideoCounterHtml($videoCount, $round);
     foreach($groups as $group=>$label){
         $global=in_array($group,[2,4],true);
         $columns=$global?['account'=>'Gesamter Account']:$planets;
@@ -831,7 +811,7 @@ function hasaEventMatrixHtml(array $summary,array $rows,int $round,array $observ
         foreach($columns as $name)$html.='<th scope="col">'.$esc($name).'</th>';
         $html.='</tr></thead><tbody>';
         foreach(hasaEventCatalog() as $f){
-            if($f['group']!==$group || ($videoCount!==null && $f['id']==='video'))continue;
+            if($f['group']!==$group)continue;
             $html.='<tr><th scope="row"><a href="'.$esc(hasaEventFamilyUrl($round,$f['id'])).'">'.$esc($f['number'].' '.$f['title']).'</a></th>';
             foreach($columns as $key=>$unused)$html.=hasaEventMatrixCell($f,$cells[$f['id']][$key]??null,$round);
             $html.='</tr>';
@@ -881,12 +861,19 @@ function hasaTraderReceipt(?string $text): ?array
     return ['receive'=>$receive,'amount'=>$amount,'pay'=>$pay,'cost'=>$cost];
 }
 
+// Händlerdatenblatt: Position unabhängig von der Fassung der übrigen Ansichten.
+function hasaTraderPosition(array $row): ?string
+{
+    foreach(['galaxy_number','system_number','orbit_position'] as $key)if(($row[$key]??null)===null)return null;
+    return $row['galaxy_number'].':'.$row['system_number'].':'.$row['orbit_position'];
+}
+
 function hasaTraderHistoryModel(array $records,int $offset): array
 {
     $visits=[];$pending=[];$unassigned=[];$received=['Metall'=>0,'Minerale'=>0,'Treibstoff'=>0];$paid=$received;
     $completed=0;$unread=0;
     foreach($records as $r){
-        $pos=hasaHistoryPosition($r);
+        $pos=hasaTraderPosition($r);
         $at=hasaEventGameInstant($r['reported_game_time']??null);
         if($r['subject']==='Fliegender Händler'){
             $index=count($visits);$r['number']=$index+1;$visits[]=$r;
@@ -945,7 +932,7 @@ function hasaTraderHistoryHtml(array $family,array $summary,array $rows,int $rou
     $html.='<style>.trader-visit{border:1px solid #64748b;border-radius:.4rem;padding:.8rem;margin:1rem 0}.trader-visit h2{margin:.1rem 0 .4rem;font-size:1.15rem}.trader-offers{border-collapse:collapse;width:100%;max-width:760px;margin:.6rem 0}.trader-offers th,.trader-offers td{padding:.35rem .5rem;border-bottom:1px solid #64748b;text-align:left}.trader-offers td.amount{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}</style>';
     foreach(array_slice($rows,0,25) as $index=>$r){
         $nr=$r['number'];
-        $position=hasaHistoryPosition($r);
+        $position=hasaTraderPosition($r);
         $planet=trim((string)($r['planet_name']??''))?:'Planet nicht zugeordnet';
         $offers=hasaTraderOffers($r['details_text']??null);
         $html.='<article class="trader-visit"><h2>Händler Nr. '.$fmt($nr).' · '.$esc($planet).($position?' ('.$esc($position).')':'').'</h2><p>'.$esc($r['reported_game_time']??'Spielzeit unbekannt').'</p>';
@@ -983,7 +970,6 @@ function hasaEventFamilyHtml(array $family,array $summary,array $rows,int $round
     // Allow focused callers/tests with raw records to use the same renderer.
     if($rows && !isset($rows[0]['first']))$rows=hasaEventInformationRows($family,$rows);
     $html=hasaEventInformationStyle().'<h1>'.$esc($family['title']).'</h1><p><a href="events.php?view=hub&amp;round='.$round.'">Zur Ereignisübersicht</a></p>';
-    if ($family['id'] === 'video') $html .= '<p><a href="events.php?view=videos&amp;round='.$round.'">Zum Videozähler</a></p>';
     $html.='<details class="event-knowledge"><summary>Datenblatt und Wiki anzeigen</summary><dl>';
     $facts=['Wirkung'=>$family['effect'],'Voraussetzungen / Auftreten'=>$family['needs'],'Dauer'=>$family['duration'],'Beginn / Fortsetzung'=>implode(' · ',array_diff($family['aliases'],$family['ends'])),'Ende / Verlust'=>$family['ends']?implode(' · ',$family['ends']):'Endmeldung nicht belegt.','Wichtige Hinweise'=>$family['notes']?:'Keine weiteren gesicherten Angaben.'];
     foreach($facts as $label=>$value)$html.='<dt><strong>'.$esc($label).'</strong></dt><dd style="margin-bottom:.8rem">'.$esc($value).'</dd>';
@@ -992,8 +978,7 @@ function hasaEventFamilyHtml(array $family,array $summary,array $rows,int $round
     $html.='<details><summary>Erfasste Meldungen und Originaltexte</summary><p>Gesamt: '.$counts['total'].' Meldungen; davon '.$counts['recent'].' im Zeitraum. Diese Zahlen zählen Meldungen, nicht Vorgänge.</p>';
     foreach($rows as $episode)foreach($episode['events'] as $event)$html.='<article><strong>'.$esc(($event['reported_game_time']??'Zeit unbekannt').' · '.$event['subject']).'</strong><p style="white-space:pre-wrap;overflow-wrap:anywhere">'.$esc($event['details_text']?:'Bislang nur Übersichtsdaten gespeichert.').'</p></article>';
     $html.='</details>';
-    $seitenUrl = $family['id'] === 'video' ? 'events.php?view=videos&round='.$round.'&stats=1' : hasaEventFamilyUrl($round,$family['id']);
-    if($offset)$html.='<p><a href="'.$esc($seitenUrl.'&offset='.max(0,$offset-25)).'">Zurück</a></p>';
-    if($more)$html.='<p><a href="'.$esc($seitenUrl.'&offset='.($offset+25)).'">Weitere Vorgänge</a></p>';
+    if($offset)$html.='<p><a href="'.$esc(hasaEventFamilyUrl($round,$family['id']).'&offset='.max(0,$offset-25)).'">Zurück</a></p>';
+    if($more)$html.='<p><a href="'.$esc(hasaEventFamilyUrl($round,$family['id']).'&offset='.($offset+25)).'">Weitere Vorgänge</a></p>';
     return $html;
 }
