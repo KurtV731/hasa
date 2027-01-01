@@ -48,3 +48,20 @@ jobs:
           check(str_contains($matrix,'Motivationsvideo')&&!function_exists('hasaReceivedVideoCount'),'bisherige Live-Videoanzeige erhalten');
           check(hasaEventFamily('mineral')['group']===1,'sonstige Ereignisse unverändert');
           PHP
+
+  windows-launcher-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download-Ordner und PowerShell-Funktionen prüfen
+        shell: powershell
+        run: |
+          $download=Join-Path $env:RUNNER_TEMP 'Downloads Test'
+          New-Item -ItemType Directory -Path $download -Force | Out-Null
+          Copy-Item -LiteralPath '05 Verwaltung/HASA-HAENDLER-FREIGABE.cmd' -Destination $download
+          $env:HASA_FREIGABE_TEST_ONLY='CI_TEST_20270101'
+          Push-Location $download
+          try {
+            cmd.exe /d /c "echo.|HASA-HAENDLER-FREIGABE.cmd"
+            if($LASTEXITCODE -ne 0){throw "Windows-CMD-Test fehlgeschlagen: $LASTEXITCODE"}
+          } finally { Pop-Location }
