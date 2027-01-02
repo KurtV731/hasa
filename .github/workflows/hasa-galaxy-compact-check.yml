@@ -1,0 +1,118 @@
+name: HASA compact galaxy test
+on:
+  push:
+    branches: [web-galaxy-compact]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP, API fixtures and browser smoke test
+        shell: bash
+        run: |
+          set -euxo pipefail
+          php -l '02 Website/api/galaxy.php'
+          php -l '02 Website/api/galaxy-read.php'
+          mkdir -p /tmp/hasa-galaxy-test
+          cp '02 Website/api/galaxy.php' '02 Website/api/galaxy-read.php' /tmp/hasa-galaxy-test/
+          cd /tmp/hasa-galaxy-test
+          cat > auth.php <<'PHP'
+          <?php
+          function hasaRequireUser($api=false){return ['id'=>1,'player_name'=>'Test'];}
+          function hasaRound($r){return (int)($r??8);}
+          function hasaAuthEscape($s){return htmlspecialchars((string)$s,ENT_QUOTES);}
+          function hasaJson($x,$code=200){http_response_code($code);header('Content-Type: application/json');echo json_encode($x);exit;}
+          function hasaPdo(){
+            static $p;if($p)return $p;
+            $p=new PDO('sqlite::memory:');$p->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);
+            $p->exec('CREATE TABLE hasa_users(id INTEGER,player_name TEXT,is_user_admin INTEGER);
+              CREATE TABLE hasa_galaxies(id INTEGER,game_id INTEGER,round_number INTEGER);
+              CREATE TABLE hasa_systems(id INTEGER,galaxy_id INTEGER,owner_user_id INTEGER,system_number INTEGER,system_name TEXT,observed_galaxy_name TEXT,observed_galaxy_type TEXT,last_observed_at TEXT);
+              CREATE TABLE hasa_planets(id INTEGER,system_id INTEGER,orbit_position INTEGER,planet_name TEXT,planet_type TEXT,ruler_name TEXT,alliance_tag TEXT,game_status TEXT,last_observed_at TEXT);
+              CREATE TABLE hasa_prospection_reports(id INTEGER,target_planet_id INTEGER,owner_user_id INTEGER,observed_at TEXT,probe_count INTEGER,probe_type_code TEXT,probe_type_name TEXT);
+              CREATE TABLE hasa_prospection_measurements(report_id INTEGER,metric_name TEXT,value_percent REAL);');
+            $p->exec("INSERT INTO hasa_users VALUES (1,'Test',0),(2,'Other',0);
+              INSERT INTO hasa_galaxies VALUES (1,1,8),(2,1,7);
+              INSERT INTO hasa_systems VALUES (100,1,2,99,'Hidden','Alpha','normal','2027-01-01'),(101,2,1,99,'Old','Alpha','normal','2027-01-01');
+              INSERT INTO hasa_planets VALUES (100,100,1,'Hidden','CLPL','Other','X','','2027-01-01'),(101,101,1,'Old','CLPL','Test','X','','2027-01-01');");
+            $s=$p->prepare('INSERT INTO hasa_systems VALUES (?,1,1,?,?,?, ?,?)');
+            $q=$p->prepare('INSERT INTO hasa_planets VALUES (?,?,?,?,?,?,?,?,?)');
+            for($i=1;$i<=60;$i++){$s->execute([$i,$i,'System '.$i,'Alpha','normal','2027-01-01']);
+              $q->execute([$i,$i,1,sprintf('Planet %02d',$i),'CLPL',$i===1?'Test_One':'Test','A','', '2027-01-01 12:00:00']);}
+            $p->exec("INSERT INTO hasa_prospection_reports VALUES(1,1,1,'2027-01-01 12:00:00',3,'PRDR','Sonde'),(2,1,2,'2027-01-01 12:00:00',4,'PRDR','Sonde');
+              INSERT INTO hasa_prospection_measurements VALUES (1,'Eisen',72);");
+            return $p;
+          }
+          PHP
+          cat > galaxy-access.php <<'PHP'
+          <?php
+          function hasaGalaxyAccess($u){return ['g.game_id BETWEEN 1 AND 6',[]];}
+          function hasaSystemAccess($u,$reports=false){return [$reports?'r.owner_user_id=?':'s.owner_user_id=?',[$u['id']]];}
+          function hasaRequireGalaxyAccess($p,$u,$r,$g){}
+          function hasaRememberGalaxy($p,$u,$g){}
+          function hasaGalaxyMetadata($u){return 's.observed_galaxy_name AS galaxy_name,s.observed_galaxy_type AS galaxy_type';}
+          function hasaGalaxyCatalog($p,$u,$r){return [['galaxy'=>1,'name'=>'Alpha']];}
+          function hasaGalaxyLabel($id,$name){return "$id – $name";}
+          PHP
+          cat > filter-options.php <<'PHP'
+          <?php function hasaFilterOptions($p,$u,$r){return ['alliances'=>['A'],'types'=>['CLPL'=>'Klasse CLPL']];}
+          PHP
+          cat > prospection-read.php <<'PHP'
+          <?php require 'auth.php';hasaJson(['ok'=>true,'data'=>[['observed_at'=>'2027-01-01 12:00:00','probe_type_code'=>'PRDR','probe_count'=>3,'measurements'=>[['metric_name'=>'Eisen','value_percent'=>72]]]]]);
+          PHP
+          php -S 127.0.0.1:8765 >/tmp/hasa-galaxy-test-server.log 2>&1 &
+          sleep 1
+          python3 - <<'PY'
+          import json,urllib.request
+          def get(q):
+              return json.load(urllib.request.urlopen('http://127.0.0.1:8765/galaxy-read.php?'+q))
+          a=get('view=planets&round=8')
+          assert a['total']==60 and len(a['data'])==50 and a['has_more'] and a['data'][0]['report_count']==1
+          b=get('view=planets&offset=50&round=8')
+          assert len(b['data'])==10 and not b['has_more'] and b['data'][0]['system']==51
+          c=get('view=planets&sort=position&dir=desc&round=8')
+          assert c['data'][0]['system']==60
+          d=get('view=planets&player=Test_One&round=8')
+          assert d['total']==1 and d['data'][0]['name']=='Planet 01'
+          e=get('view=planets&round=7')
+          assert e['total']==1 and e['data'][0]['name']=='Old'
+          f=get('round=8&galaxy=1&system=1')
+          assert len(f['data'])==1 and f['data'][0]['planets'][0]['latest_scan']['measurements'][0]['value_percent']==72
+          print('API: round, permissions, report scope, filters, sorting, pagination and original system mode PASS')
+          PY
+          npm install --no-save playwright
+          cat > test.cjs <<'JS'
+          const {chromium}=require('playwright');
+          const a=require('node:assert/strict');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+            const page=await browser.newPage({viewport:{width:1440,height:900}});
+            let errors=[];page.on('pageerror',e=>errors.push(e.message));
+            await page.goto('http://127.0.0.1:8765/galaxy.php?round=8');
+            await page.locator('.planet-row').first().waitFor();
+            a.equal(await page.locator('.planet-row').count(),50);
+            a.match(await page.locator('#status').innerText(),/60 Planeten/);
+            await page.getByRole('button',{name:'Position ↑'}).click();
+            await page.getByRole('button',{name:'Position ↓'}).waitFor();
+            a.match(await page.locator('.planet-row').first().innerText(),/Planet 60/);
+            await page.locator('#next').click();
+            await page.waitForFunction(()=>document.querySelectorAll('.planet-row').length===10);
+            await page.locator('#clear').click();
+            await page.locator('input[name=player]').fill('Test_One');
+            await page.getByRole('button',{name:'Suchen',exact:true}).click();
+            await page.waitForFunction(()=>document.querySelectorAll('.planet-row').length===1);
+            await page.locator('.report-count').click();
+            await page.locator('.detail-row .report').waitFor();
+            await page.locator('#view-systems').click();
+            await page.locator('.comparison').waitFor();
+            await page.locator('#view-planets').click();
+            await page.locator('.planet-row').waitFor();
+            await page.setViewportSize({width:390,height:844});
+            a.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+            a.deepEqual(errors,[]);
+            await browser.close();console.log('Browser: list, filter, sort, pages, reports, view switch, mobile layout PASS');
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node test.cjs
