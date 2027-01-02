@@ -12,7 +12,7 @@ try {
 $hasaRound = hasaRound($_GET['round'] ?? null);
 $hasaGalaxies = hasaGalaxyCatalog(hasaPdo(), $hasaUser, $hasaRound);
 $hasaFilters = hasaFilterOptions(hasaPdo(), $hasaUser, $hasaRound);
-// HASA Webansicht 1.2.0-web.13 – kompakte Planetenliste und optionaler Systemvergleich.
+// HASA Webansicht 1.2.0-web.14 – eindeutige Planeten und dauerhaft sichtbare Navigation.
 $hasaNonce = base64_encode(random_bytes(18));
 header('Content-Type: text/html; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
@@ -79,6 +79,11 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
   .muted { color:#c1bdb1; }
   .page-head { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:4px 18px; border-bottom:1px solid #525249; padding-bottom:12px; margin-bottom:16px; }
   .page-head p { margin:3px 0 0; }
+  .main-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; border-bottom:1px solid #525249; margin:-5px 0 15px; }
+  .main-tabs button { border:0; border-bottom:3px solid transparent; border-radius:5px 5px 0 0; background:transparent; color:#e4e0d4; padding:9px 15px 8px; font-size:15px; }
+  .main-tabs button[aria-pressed=true] { border-bottom-color:#d8b86f; background:#39372b; color:#f6d991; font-weight:650; }
+  .main-tabs .planned { color:#b6b1a2; font-size:.9rem; padding:8px 13px; }
+  .main-tabs button:hover:not(:disabled) { background:#444338; }
   .workspace { display:grid; grid-template-columns:minmax(210px,250px) minmax(0,1fr); align-items:start; gap:16px; }
   form { background:#2b2c28; border:1px solid #4f5047; border-radius:8px; padding:13px; }
   .search-title { font-size:1rem; font-weight:650; margin:0 0 10px; }
@@ -128,6 +133,12 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
 <header class="page-head"><div><h1>HASA – Galaxiedatenbank</h1>
 <p class="muted"><?= hasaAuthEscape($hasaUser['player_name']) ?><?php if ($hasaCanAdmin): ?> · <a href="user-admin.php">Benutzerverwaltung</a><?php endif; ?> · <a href="settings.php?round=<?= $hasaRound ?>">Meine Datenfreigaben</a> · <a href="password-change.php">Passwort ändern</a> · <a href="logout.php">Abmelden</a></p>
 <p class="muted">Spielrunde <?= $hasaRound ?> · Nur freigegebene Galaxiedaten dieser Runde</p></div></header>
+<nav class="main-tabs" aria-label="Galaxiedatenbank">
+  <button id="view-planets" type="button" aria-pressed="true">Planetensuche</button>
+  <button id="view-reports" type="button" aria-pressed="false">Prospektionsberichte</button>
+  <button id="view-systems" type="button" aria-pressed="false">Systemvergleich</button>
+  <span class="planned" title="Noch nicht implementiert">Claims · folgt</span>
+</nav>
 <div class="workspace"><aside><form id="search"><h2 class="search-title">Planeten suchen</h2>
   <input name="round" type="hidden" value="<?= $hasaRound ?>">
   <div class="filters">
@@ -165,7 +176,7 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
   <div class="filter-actions"><button class="primary" type="submit">Suchen</button><button id="clear" type="button">Filter zurücksetzen</button><button id="position" type="button" disabled>Letzten Standort anzeigen</button></div>
 </form></aside>
 <section class="data-area" aria-label="Suchergebnisse">
-<div class="list-tools"><div id="status" role="status" aria-live="polite"></div><div class="view-switch" role="group" aria-label="Ansicht"><button id="view-planets" type="button" aria-pressed="true">Planetenliste</button><button id="view-systems" type="button" aria-pressed="false">Systemvergleich</button></div></div>
+<div class="list-tools"><div id="status" role="status" aria-live="polite"></div></div>
 <main id="results"></main>
 <nav id="pages" aria-label="Suchergebnisse" hidden><button id="previous" type="button">Zurück</button><span id="page-info"></span><button id="next" type="button">Weiter</button></nav>
 </section></div>
@@ -259,10 +270,12 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
     if (view === next) return;
     view = next; offset = 0;
     document.querySelector('#view-planets').setAttribute('aria-pressed', String(view==='planets'));
+    document.querySelector('#view-reports').setAttribute('aria-pressed', String(view==='reports'));
     document.querySelector('#view-systems').setAttribute('aria-pressed', String(view==='systems'));
     loadResults();
   }
   document.querySelector('#view-planets').addEventListener('click', () => selectView('planets'));
+  document.querySelector('#view-reports').addEventListener('click', () => selectView('reports'));
   document.querySelector('#view-systems').addEventListener('click', () => selectView('systems'));
   function renderPlanetList(rows) {
     const wrap=element('div',undefined,'planet-table-wrap'); wrap.tabIndex=0;
@@ -505,7 +518,7 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
     document.querySelector('#previous').disabled = true; document.querySelector('#next').disabled = true;
     status.textContent = 'Suche …';
     const params = new URLSearchParams(activeParams); params.set('offset', String(offset));
-    if(view==='planets'){params.set('view','planets');params.set('sort',sort);params.set('dir',sortDir);}
+    if(view!=='systems'){params.set('view','planets');params.set('sort',sort);params.set('dir',sortDir);if(view==='reports')params.set('reports','1');}
     try {
       const response = await fetch('galaxy-read.php?' + params, { credentials:'same-origin', signal:controller.signal });
       if (response.status === 401) { location.assign('login.php'); return; }
@@ -513,11 +526,11 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
       if (response.status === 403 && payload.error === 'password_change_required') { location.assign('password-change.php'); return; }
       if (!response.ok || !payload.ok || !Array.isArray(payload.data)) throw new Error('read_failed');
       if (controller !== searchController) return;
-      if(view==='planets'&&payload.view!=='planets')throw new Error('incompatible_api');
+      if(view!=='systems'&&payload.view!=='planets')throw new Error('incompatible_api');
       pageLimit = payload.limit;
       const total = Number(payload.total ?? payload.data.length);
-      status.textContent = total ? (view==='planets'?`${total.toLocaleString('de-DE')} Planeten gefunden · ${offset+1}–${offset+payload.data.length}`:`${total} Systeme gefunden · ${payload.data.reduce((sum,item) => sum + (item.planets || []).length,0)} Planeten auf dieser Seite`) : 'Keine erfassten Einträge für diese Suche vorhanden.';
-      for (const planet of (view==='planets'?payload.data:payload.data.flatMap(item=>item.planets||[]))) {
+      status.textContent = total ? (view!=='systems'?`${total.toLocaleString('de-DE')} ${view==='reports'?'Planeten mit Sondenberichten':'Planeten'} gefunden · ${offset+1}–${offset+payload.data.length}`:`${total} Systeme gefunden · ${payload.data.reduce((sum,item) => sum + (item.planets || []).length,0)} Planeten auf dieser Seite`) : 'Keine erfassten Einträge für diese Suche vorhanden.';
+      for (const planet of (view!=='systems'?payload.data:payload.data.flatMap(item=>item.planets||[]))) {
         for (const [name, value] of [['alliance', planet.alliance], ['type', planet.type]]) {
           if (!value) continue;
           const select = form.elements[name];
@@ -531,7 +544,7 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
         const current = x => position && String(x.galaxy) === position.galaxy && String(x.system) === position.system ? 1 : 0;
         return current(b) - current(a);
       });
-      if(view==='planets'){if(payload.data.length)results.append(renderPlanetList(payload.data));}
+      if(view!=='systems'){if(payload.data.length)results.append(renderPlanetList(payload.data));}
       else for (const item of sorted) results.append(renderSystem(item));
       pages.hidden = total <= pageLimit;
       document.querySelector('#previous').disabled = offset === 0;
@@ -549,7 +562,7 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
   } catch (_) {}
   if (validPosition(initial.get('galaxy'),initial.get('system'))) rememberPosition(initial.get('galaxy'),initial.get('system'));
   if (position && !filterNames.some(n=>initial.has(n))) { form.elements.galaxy.value = position.galaxy; form.elements.system.value = position.system; }
-  if(initial.get('view')==='systems'){view='systems';document.querySelector('#view-planets').setAttribute('aria-pressed','false');document.querySelector('#view-systems').setAttribute('aria-pressed','true');}
+  if(['systems','reports'].includes(initial.get('view'))){view=initial.get('view');document.querySelector('#view-planets').setAttribute('aria-pressed','false');document.querySelector('#view-'+view).setAttribute('aria-pressed','true');}
   for (const name of filterNames) if (initial.has(name)) form.elements[name].value = initial.get(name);
   form.requestSubmit();
 })();
