@@ -70,6 +70,48 @@ $where = 'g.round_number = ? AND ' . $access . ' AND ' . $scope;
 $params = array_merge([$round], $accessParams, $scopeParams);
 if ($galaxy !== null) { $where .= ' AND g.game_id = ?'; $params[] = $galaxy; }
 if ($system !== null) { $where .= ' AND s.system_number = ?'; $params[] = $system; }
+// Planetenliste: gleiche Berechtigungen/Rundenfilter wie der Systemvergleich.
+if (($_GET['view'] ?? '') === 'planets') {
+    $sort = readText('sort');
+    $dir = strtolower(readText('dir')) === 'desc' ? 'DESC' : 'ASC';
+    $orders = [
+        'type' => ['p.planet_type'], 'position' => ['g.game_id','s.system_number','p.orbit_position'],
+        'name' => ['p.planet_name'], 'player' => ['p.ruler_name'],
+        'alliance' => ['p.alliance_tag'], 'status' => ['p.game_status'], 'updated' => ['p.last_observed_at']
+    ];
+    $sortFields = $orders[$sort] ?? $orders['position'];
+    $order = implode(', ', array_map(static fn(string $field): string => $field . ' ' . $dir, $sortFields));
+    // Tie-breakers ensure stable pagination with equal values.
+    $order .= ', g.game_id ASC, s.system_number ASC, p.orbit_position ASC, s.id ASC, p.id ASC';
+    $limit = 50;
+    $pdo = hasaPdo();
+    if ($galaxy !== null) hasaRequireGalaxyAccess($pdo, $hasaUser, $round, $galaxy);
+    $from = ' FROM hasa_planets p JOIN hasa_systems s ON s.id=p.system_id JOIN hasa_galaxies g ON g.id=s.galaxy_id WHERE ' . $where . ' AND ' . $planetCondition;
+    $values = array_merge($params, $planetParams);
+    $count = $pdo->prepare('SELECT COUNT(*)' . $from);
+    $count->execute($values);
+    $total = (int)$count->fetchColumn();
+    [$reportScope, $reportParams] = hasaSystemAccess($hasaUser, true);
+    $query = $pdo->prepare('SELECT g.id AS galaxy_id, g.game_id AS galaxy, s.system_number AS system, s.system_name,
+        (SELECT player_name FROM hasa_users WHERE id=s.owner_user_id) AS data_owner,
+        p.orbit_position AS orbit, p.planet_name AS name, p.planet_type AS type, p.ruler_name AS ruler,
+        p.alliance_tag AS alliance, p.game_status AS status, p.last_observed_at,
+        (SELECT COUNT(*) FROM hasa_prospection_reports r WHERE r.target_planet_id=p.id AND ' . $reportScope . ') AS report_count'
+        . $from . ' ORDER BY ' . $order . ' LIMIT ' . $limit . ' OFFSET ' . $offset);
+    $query->execute(array_merge($reportParams, $values));
+    $rows = $query->fetchAll();
+    $remembered = [];
+    foreach ($rows as &$row) {
+        $gid = (int)$row['galaxy_id'];
+        if (!isset($remembered[$gid])) {
+            hasaRememberGalaxy($pdo, $hasaUser, $gid);
+            $remembered[$gid] = true;
+        }
+        unset($row['galaxy_id']);
+    }
+    unset($row);
+    hasaJson(['ok'=>true,'round'=>$round,'view'=>'planets','data'=>$rows,'limit'=>$limit,'offset'=>$offset,'total'=>$total,'has_more'=>$offset+count($rows)<$total]);
+}
 if ($planetWhere) {
     $where .= ' AND EXISTS (SELECT 1 FROM hasa_planets p WHERE p.system_id = s.id AND ' . $planetCondition . ')';
     $params = array_merge($params, $planetParams);
