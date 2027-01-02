@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HASA – Horizon Ascension Assistant
 // @namespace    horiversum.hasa
-// @version      1.4.0-alpha.21
+// @version      1.4.0-alpha.22
 // @charset      UTF-8
 // @updateURL    https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
 // @downloadURL  https://raw.githubusercontent.com/KurtV731/hasa/dev-1.4-alpha1/01%20Entwicklung/Userscript/Aktuell/HASA-AKTUELL.user.js
@@ -17,6 +17,112 @@
 // @connect      hasa.li
 // @noframes
 // ==/UserScript==
+
+/*
+ HASA – Inhaltsverzeichnis (Strg+F nach der Abschnittskennung suchen)
+ [HASA-01]  Zentrale Konfiguration und Serveradressen
+ [HASA-02]  Startschutz, Version, Spielrunde und Dienstezustand
+ [HASA-03]  Serverkommunikation und Anmeldung
+ [HASA-04]  Ressourcenschonende Hintergrundaufgaben
+ [HASA-05]  Ereignisregister, Nachrichten und Durchbrüche
+ [HASA-06]  Händlerangebote: Bewertung und farbliche Markierung
+ [HASA-07]  Ereignisscanner und Registeranzeige
+ [HASA-08]  ASFI-Sichtungen und Historie
+ [HASA-09]  Ereignisübertragung und Produktionsspeicher
+ [HASA-10]  Offene Entscheidungen, Atomabfall
+ [HASA-11]  Händlerablauf und letzte Stunde
+ [HASA-12]  Gebäudeüberwachung, Abriss und Meteoritenschäden
+ [HASA-13]  Motivationsvideos, Nachrichtenschutz und gespeicherte Berichte
+ [HASA-14]  Ressourcenproduktion und laufende Ereignisse
+ [HASA-15]  Prospektionsberichte (PRDR)
+ [HASA-16]  Erkundungsziele (EXDR)
+ [HASA-17]  Galaxiescanner, Markierungen und Serverübertragung
+ [HASA-18]  HASA-Anmeldung, Galaxiedatenbank und Listen
+ [HASA-19]  Oberflächen-, Speicher- und Planungsgrundlagen
+ [HASA-20]  Hilfsfunktionen und Ascension-Daten
+ [HASA-21]  Lokale Datenbank, GM-Speicher und Migration
+ [HASA-22]  Fensterposition, Größenänderung und Grundbox
+ [HASA-23]  Ascension-Analyse und Horizon-Direktnavigation
+ [HASA-24]  TechTree / STAN, Spielstand und Voraussetzungen
+ [HASA-25]  Forschungsplanung und Zielwege
+ [HASA-26]  Flottenkapazität und Flottenstatistik
+ [HASA-27]  Planungsanzeige, Hauptbox und UI-Bedienung
+ [HASA-28]  Laufzeitstatus und Bauüberwachung
+ [HASA-29]  Alarmanzeige, akustische Alarme und Auslösung
+ [HASA-30]  Spielbereich, Planet, Gebäudestatus und Markierungen
+ [HASA-31]  Forschungsüberwachung und Seitenscan
+ [HASA-32]  Adressbuch: passive Auswertung von Spielinformationen
+ [HASA-33]  Adressbuch: Übertragung und Warteschlange
+ [HASA-34]  GalaxyMag: Archiv, Import und Leseansicht
+ [HASA-35]  GalaxyMag: Adressbuch-Auswertung
+ [HASA-36]  Sitzungssteuerung und Start des Userscripts
+ Die Abschnitte gliedern die bestehende Reihenfolge; keine Funktionsblöcke wurden umsortiert.
+*/
+
+(function () {
+    'use strict';
+
+    // ===== [HASA-01] Zentrale Konfiguration und Serveradressen =====
+    // Betreiberwechsel: Basisadressen nur hier ändern (ohne abschließenden /).
+    // AUSNAHME: Tampermonkey wertet @match, @connect, @updateURL und
+    // @downloadURL vor dem Start des JS aus. Bei einem Wechsel auch den
+    // Installationskopf oben anpassen. @namespace ist die Script-Identität.
+    const HASA_CONFIG = Object.freeze({
+        WEBSITE: 'https://hasa.li',
+        HORIZON: 'https://horiversum.org',
+        TECHTREE: 'https://techtree.kommandobasis.eu',
+        GITHUB_RAW: 'https://raw.githubusercontent.com',
+        ARCHIV_REPOSITORY: 'KurtV731/hasa',
+        ARCHIV_COMMIT: '649802d1780413731b2cdcb30ff61a2796e27663',
+        API_PFAD: '/api/',
+        SPIEL_PFAD: '/game/main/main.php',
+        STATISTIK_PFAD: '/game/stat/',
+        MAGAZIN_PFAD: '/homepage/newspaper/',
+        ARCHIV_PFAD: '/download/galaxymag/',
+        ARCHIV_REPOSITORY_PFAD: '/02%20Website/download/galaxymag/',
+        RUNDE: 8
+    });
+
+    const HASA_RUNDE = HASA_CONFIG.RUNDE;
+    const HASA_RUNDE_SCHLUESSEL = 'runde' + HASA_RUNDE;
+    const HASA_WEB_ORIGIN = new URL(HASA_CONFIG.WEBSITE).origin;
+    const HASA_API_BASE = HASA_CONFIG.WEBSITE + HASA_CONFIG.API_PFAD;
+    const HASA_GALASCAN_API_URL = HASA_API_BASE + 'systems.php';
+    const HASA_PRDR_API_URL = HASA_API_BASE + 'prospection-reports.php';
+    const HASA_GALAXY_DB_URL = HASA_API_BASE + 'galaxy.php';
+    const HASA_GALAXY_READ_URL = HASA_API_BASE + 'galaxy-read.php';
+    const HASA_USER_ADMIN_URL = HASA_API_BASE + 'user-admin.php';
+    const HASA_AUTH_STATUS_URL = HASA_API_BASE + 'auth-status.php';
+    const HASA_LOGIN_BASE_URL = HASA_API_BASE + 'login.php';
+    const HASA_LOGIN_URL = HASA_LOGIN_BASE_URL + '?next=' + encodeURIComponent('galaxy.php?round=' + HASA_RUNDE);
+    const HASA_EVENT_API = HASA_API_BASE + 'event-record.php';
+    const HASA_PRODUCTION_API = HASA_API_BASE + 'production-samples.php';
+    const HASA_EVENT_LIST = HASA_API_BASE + 'events.php';
+    const HASA_ADDRESS_API = HASA_API_BASE + 'address-book.php';
+
+    const HASA_GAME_MAIN_URL = HASA_CONFIG.HORIZON + HASA_CONFIG.SPIEL_PFAD;
+    const HASA_GAME_PATHS = [HASA_CONFIG.SPIEL_PFAD,
+        HASA_CONFIG.STATISTIK_PFAD + 'index.php', HASA_CONFIG.STATISTIK_PFAD + 'stat_main.php'];
+    const HASA_GAME_MESSAGES_URL = HASA_GAME_MAIN_URL + '?cmd=message';
+    const HASA_GAME_ASCENSION_URL = HASA_GAME_MAIN_URL + '?cmd=account&send=changeTab&area=4';
+    const HASA_GAME_BUILDING_URL = HASA_GAME_MAIN_URL + '?cmd=building';
+    const HASA_GAME_RESEARCH_URL = HASA_GAME_MAIN_URL + '?cmd=research';
+    const HASA_GAME_SHIPYARD_URL = HASA_GAME_MAIN_URL + '?cmd=shipyard';
+    const HASA_GAME_FLEET_URL = HASA_GAME_MAIN_URL + '?cmd=fleet';
+    const HASA_GAME_FLEET_PATH = HASA_CONFIG.SPIEL_PFAD + '?cmd=fleet';
+
+    const HASA_TECHTREE_HOME_URL = HASA_CONFIG.TECHTREE + '/';
+    const TECHTREE_BASIS_URL = HASA_TECHTREE_HOME_URL + 'objects/details/id/';
+    const TECHTREE_LISTEN = ['building', 'research', 'ship', 'defense'].map(
+        type => ({ type, url: HASA_TECHTREE_HOME_URL + 'objects/' + type }));
+
+    const HASA_MAGAZIN_URL = HASA_CONFIG.HORIZON + HASA_CONFIG.MAGAZIN_PFAD;
+    const HASA_MAGAZIN_ARCHIV = HASA_CONFIG.WEBSITE + HASA_CONFIG.ARCHIV_PFAD;
+    // Unveränderlicher Archivstand als Rückfall, unabhängig vom Live-Server.
+    const HASA_MAGAZIN_ARCHIV_KOPIE = HASA_CONFIG.GITHUB_RAW + '/' +
+        HASA_CONFIG.ARCHIV_REPOSITORY + '/' + HASA_CONFIG.ARCHIV_COMMIT +
+        HASA_CONFIG.ARCHIV_REPOSITORY_PFAD;
+    // ===== Ende zentrale Konfiguration =====
 
 /*
  Alpha39a (23.10.2026): Manuelle Vorabfassung zur Abnahme. Gebäudestufe 0,
@@ -196,14 +302,13 @@
 ==========================================================
 */
 
-(function () {
-    'use strict';
 
+    // ===== [HASA-02] Startschutz, Version, Spielrunde und Dienstezustand =====
     // Horizon verwendet eingebettete Seitenbereiche. Ohne diese zusätzliche
     // Sicherung könnte Tampermonkey HASA dort ein zweites Mal starten.
     if (window.top !== window.self) return;
-    if (window.location.origin !== 'https://horiversum.org'
-            || !['/game/main/main.php','/game/stat/index.php','/game/stat/stat_main.php'].includes(window.location.pathname)) return;
+    if (window.location.origin !== HASA_CONFIG.HORIZON
+            || !HASA_GAME_PATHS.includes(window.location.pathname)) return;
 
     // Fleet detail documents use the main.php path as well, but are not the
     // main game surface. Skip even if window.open copied active sessionStorage.
@@ -234,22 +339,13 @@
         ? HASA_VERSION_RAW.replace(/-alpha\.(\d+)$/i, ' Alpha $1')
         : 'Version unbekannt';
     const HASA_BUILD_LABEL = HASA_VERSION_RAW
-        ? HASA_VERSION_RAW.replace(/-alpha\./i, '-alpha') + '-gebaeudewarnung'
+        ? HASA_VERSION_RAW.replace(/-alpha\./i, '-alpha') + '-konfiguration'
         : 'Versionsangabe nicht verfügbar';
-    const HASA_RUNDE = 8;
-    const HASA_RUNDE_SCHLUESSEL = 'runde8';
     // Die MariaDB und sämtliche Schreibendpunkte trennen Runde 7 und 8 jetzt
     // verbindlich. Schreibzugriffe gelten ausschließlich für die aktuelle Runde.
     const HASA_RUNDE_SERVERUEBERTRAGUNG_AKTIV = true;
     const STORAGE_GALASCAN_LETZTER_STAND = 'hasa_galascan_letzter_stand_v1_' + HASA_RUNDE_SCHLUESSEL;
     const STORAGE_GALASCAN_API_KEY = 'hasa_galascan_api_key_v1';
-    const HASA_GALASCAN_API_URL = 'https://hasa.li/api/systems.php';
-    const HASA_PRDR_API_URL = 'https://hasa.li/api/prospection-reports.php';
-    const HASA_GALAXY_DB_URL = 'https://hasa.li/api/galaxy.php';
-    const HASA_GALAXY_READ_URL = 'https://hasa.li/api/galaxy-read.php';
-    const HASA_USER_ADMIN_URL = 'https://hasa.li/api/user-admin.php';
-    const HASA_AUTH_STATUS_URL = 'https://hasa.li/api/auth-status.php';
-    const HASA_LOGIN_URL = 'https://hasa.li/api/login.php?next=galaxy.php%3Fround%3D8';
     const STORAGE_PRDR_BERICHTE = 'hasa_prdr_berichte_v1_' + HASA_RUNDE_SCHLUESSEL;
     let galascannerServerStatus = null;
     let galascannerSendet = false;
@@ -286,6 +382,8 @@
         error: null
     };
 
+
+    // ===== [HASA-03] Serverkommunikation und Anmeldung =====
     function hasaJsonRequest(options) {
         return new Promise(function (resolve, reject) {
             GM_xmlhttpRequest({
@@ -295,8 +393,8 @@
                 anonymous: false,
                 withCredentials: true,
                 // HASA wurde als eigene Webseite angemeldet, nicht unter der Spielseite.
-                ...(new URL(options.url).origin === 'https://hasa.li'
-                    ? { cookiePartition: { topLevelSite: 'https://hasa.li' } } : {}),
+                ...(new URL(options.url).origin === HASA_WEB_ORIGIN
+                    ? { cookiePartition: { topLevelSite: HASA_WEB_ORIGIN } } : {}),
                 headers: options.headers || { 'Accept': 'application/json' },
                 data: options.data,
                 onload: function (response) {
@@ -417,6 +515,8 @@
         const changed = [...(record.addedNodes || []), ...(record.removedNodes || [])];
         return !changed.length || changed.some(n => !n.matches?.('#haa-box, #haa-box *, .haa-exdr-lampe, .haa-exdr-archiv, .haa-exdr-wiederflug'));
     }
+
+    // ===== [HASA-04] Ressourcenschonende Hintergrundaufgaben =====
     // HAA_IDLE_BEGIN: nonurgent jobs yield between small work units; alarms never use this queue.
     const HAA_HINTERGRUND_JOBS = new Map();
     let HAA_HINTERGRUND_TICKET = null, HAA_HINTERGRUND_IDLE = false;
@@ -504,6 +604,8 @@
         'Effizienzverbesserung des Reaktors möglich',
         'Technologischer Durchbruch', 'Technischer Durchbruch', 'Technologische Durchbrüche', 'Technische Durchbrüche', 'Treffen des Gildenvorstandes'
     , 'Motivationsvideo verliert Wirkung'];
+
+    // ===== [HASA-05] Ereignisregister, Nachrichten und Durchbrüche =====
     const STORAGE_EREIGNIS_REGISTER = 'hasa_ereignisregister_v1_' + HASA_RUNDE_SCHLUESSEL;
     const HAA_EREIGNIS_DOKUMENTE = new Map();
     const HAA_EREIGNIS_FRAMES = new Map();
@@ -794,6 +896,8 @@
     }
 
 
+
+    // ===== [HASA-06] Händlerangebote: Bewertung und farbliche Markierung =====
     // HAA_HAENDLER_START – read-only comparison of visible Horizon offers.
     // Richtkurs: four units of metal = two units of minerals = one unit of fuel.
     const HASA_HAENDLER_RICHTKURS = Object.freeze({metall:4,mineral:2,treibstoff:1});
@@ -870,6 +974,8 @@
     }
     // HAA_HAENDLER_END
 
+
+    // ===== [HASA-07] Ereignisscanner und Registeranzeige =====
     function scanneHasaEreignisDokument(doc, besucht) {
         if (!doc || !doc.body || besucht.has(doc)) return;
         besucht.add(doc);
@@ -1020,6 +1126,8 @@
         element.innerHTML = html;
     }
 
+
+    // ===== [HASA-08] ASFI-Sichtungen und Historie =====
     const STORAGE_ASFI_LISTE = 'hasa_asfi_liste_v1_' + HASA_RUNDE_SCHLUESSEL;
 
     function hasaAsfiZeitKey(text) {
@@ -1174,9 +1282,8 @@
     }
 
 
-    const HASA_EVENT_API = 'https://hasa.li/api/event-record.php';
-    const HASA_PRODUCTION_API = 'https://hasa.li/api/production-samples.php';
-    const HASA_EVENT_LIST = 'https://hasa.li/api/events.php';
+
+    // ===== [HASA-09] Ereignisübertragung und Produktionsspeicher =====
     const STORAGE_PRODUCTION_TRACKER = 'hasa_production_tracker_v1_' + HASA_RUNDE_SCHLUESSEL;
     const STORAGE_PRODUCTION_SAMPLES = 'hasa_production_samples_v1_' + HASA_RUNDE_SCHLUESSEL;
     let HAA_EVENT_SYNC_BUSY = false;
@@ -1272,6 +1379,8 @@
         }
     }
 
+
+    // ===== [HASA-10] Offene Entscheidungen, Atomabfall =====
     // HAA_ACTIONABLE_BEGIN: every original message is a separate pending decision.
     function hasaOffeneAbfallMeldungen(now) {
         const owner=ereignisScannerBenutzer();if(!owner)return [];
@@ -1306,13 +1415,15 @@
         const rows=hasaOffeneAbfallMeldungen().filter(x=>!x.closed);if(!rows.length)return '';
         let html='<strong>⚠ Atommüll: '+rows.length+' Meldung'+(rows.length===1?'':'en')+' noch zu bearbeiten</strong><ul style="margin:4px 0;padding-left:20px">';
         for(const x of rows){const e=x.event,p=e.position;html+='<li>'+esc(e.planetName||'Planet unbekannt')+(p?' ('+esc([p.galaxy,p.system,p.orbit].join(':'))+')':'')+(x.ambiguous?' · eine Ladung offen; Ursprungs-ID noch nicht eindeutig':' · '+esc(e.reportedTimeText||'Zeit unbekannt')+' · Meldung '+esc(e.messageId))+'</li>';}
-        return html+'</ul><div>Entscheidung in der ursprünglichen Spielnachricht treffen. Einzel-Löschung ist gesperrt. Bauplatz je Ladung: vorläufig 200 ts bei Fission 2 und 500 ts bei Fission 3.</div><a href="https://horiversum.org/game/main/main.php?cmd=message" style="color:#9dcbff">Nachrichten im Spiel öffnen</a>';
+        return html+'</ul><div>Entscheidung in der ursprünglichen Spielnachricht treffen. Einzel-Löschung ist gesperrt. Bauplatz je Ladung: vorläufig 200 ts bei Fission 2 und 500 ts bei Fission 3.</div><a href="' + esc(HASA_GAME_MESSAGES_URL) + '" style="color:#9dcbff">Nachrichten im Spiel öffnen</a>';
     }
     function aktualisiereHasaAbfallWarnung() {
         const node=document.getElementById('haa-abfall-warnung');if(!node)return;
         const html=baueHasaAbfallWarnungHtml();node.hidden=!html;
         if(node.dataset.inhalt!==html){node.dataset.inhalt=html;node.innerHTML=html;}
     }
+
+    // ===== [HASA-11] Händlerablauf und letzte Stunde =====
     // HAA_TRADER_WARNING_BEGIN: 24 Stunden laut Horizon-Wiki; keine automatische Handelsaktion.
     const STORAGE_HAENDLER_WARNUNGEN = 'hasa_haendler_warnungen_v1_' + HASA_RUNDE_SCHLUESSEL;
     const HASA_HAENDLER_DAUER = 24 * 3600000;
@@ -1358,7 +1469,7 @@
             html+='<div style="margin-top:3px;">'+esc(x.e.planetName||'Planet unbekannt')+' ('+esc(x.pos)+') · noch '
                 +Math.max(1,Math.ceil((x.endsAt-now)/60000))+' Min. (laut Wiki-Frist)</div>';
         }
-        return html+'<a href="https://horiversum.org/game/main/main.php?cmd=message" style="color:#9dcbff;">Nachrichten im Spiel öffnen</a>';
+        return html+'<a href="' + esc(HASA_GAME_MESSAGES_URL) + '" style="color:#9dcbff;">Nachrichten im Spiel öffnen</a>';
     }
     function aktualisiereHasaHaendlerWarnung() {
         const now=Date.now(),owner=ereignisScannerBenutzer();
@@ -1382,6 +1493,8 @@
     }
     // HAA_TRADER_WARNING_END
 
+
+    // ===== [HASA-12] Gebäudeüberwachung, Abriss und Meteoritenschäden =====
     // HAA_BUILDING_LOSS_BEGIN — private local observations, no automatic game action.
     const HAA_GEBAEUDE_DOKUMENT = Date.now().toString(36)+':'+Math.random().toString(36).slice(2);
     const HASA_ABRISS_FRIST = 120000;
@@ -1583,6 +1696,8 @@
     }
     // HAA_ACTIONABLE_END
 
+
+    // ===== [HASA-13] Motivationsvideos, Nachrichtenschutz und gespeicherte Berichte =====
     // Alpha39: Nur den einzelnen Löschknopf verfügbarer Videos schützen.
     // Sammellöschung, Spam und Abspielen bleiben ausdrückliche Spielentscheidungen.
     const HAA_VIDEO_SCHUTZ = new Map();
@@ -1705,6 +1820,8 @@
         }
     }
 
+
+    // ===== [HASA-14] Ressourcenproduktion und laufende Ereignisse =====
     function hasaParseRate(text) {
         const normalized = String(text || '').trim().replace(/['’\s]/g,'').replace(',','.');
         const m = normalized.match(/^([+-]?\d+(?:\.\d+)?)([kKmM])?$/);
@@ -1816,7 +1933,7 @@
                 +esc(group.name)+(group.key.startsWith('unknown:')?'':' ('+esc(group.key)+')')
                 +' · '+group.pending.length+' offen gemeldet · '+esc(text)+'</div>';
         }
-        return html+'<div style="margin-top:3px;"><a href="https://horiversum.org/game/main/main.php?cmd=message" style="color:#9dcbff;">Nachrichten im Spiel öffnen</a>'
+        return html+'<div style="margin-top:3px;"><a href="' + esc(HASA_GAME_MESSAGES_URL) + '" style="color:#9dcbff;">Nachrichten im Spiel öffnen</a>'
             +' · Zum Abspielen die ursprüngliche Meldung öffnen.</div>';
     }
 
@@ -2036,6 +2153,8 @@
     }
 
 
+
+    // ===== [HASA-15] Prospektionsberichte (PRDR) =====
     function parsePrdrBericht(doc, berichtUrl) {
         if (!doc || !doc.body) return null;
         const seitenText = prdrNormalisiereText(doc.body.textContent);
@@ -2355,6 +2474,8 @@
         }
     }
 
+
+    // ===== [HASA-16] Erkundungsziele (EXDR) =====
     function hasaExdrSpeicherbasis(owner, galaxy, system) {
         return ['hasa_exdr_v1', HASA_RUNDE_SCHLUESSEL, owner, galaxy, system].join(':');
     }
@@ -2615,7 +2736,7 @@
         leiste.className = 'haa-exdr-wiederflug';
         leiste.dataset.system = koordinate;
         const link = document.createElement('a');
-        link.href = '/game/main/main.php?cmd=fleet#hasa-exdr-ziel=' + koordinate;
+        link.href = HASA_GAME_FLEET_PATH + '#hasa-exdr-ziel=' + koordinate;
         link.textContent = 'Flotte öffnen';
         leiste.append('Erkundungsziel ' + koordinate + ' · ', link);
         galaxiesteuerung.before(leiste);
@@ -2687,6 +2808,8 @@
         galaxiesteuerung.after(panel);
     }
 
+
+    // ===== [HASA-17] Galaxiescanner, Markierungen und Serverübertragung =====
     function leseGalaxiesystemAusSichtbarerSeite() {
         const kopfElement = document.querySelector('#GalaxyContainerBodyBox .GalaxyContainerHeadText')
             || document.querySelector('.GalaxyContainerHeadText');
@@ -3027,6 +3150,8 @@
         HAA_GALASCAN_TIMER = setInterval(function(){planeHasaHintergrundarbeit('galaxie-scan',pruefeSichtbaresGalaxiesystem);}, 35000);
     }
 
+
+    // ===== [HASA-18] HASA-Anmeldung, Galaxiedatenbank und Listen =====
     function hasaAnmeldeProblemText() {
         if (HAA_SERVER_AUTH.error) return 'Anmeldestatus nicht erreichbar: ' + HAA_SERVER_AUTH.error;
         if (HAA_SERVER_AUTH.passwordChangeRequired) return 'Bitte den ersten Passwortwechsel auf der HASA-Webseite abschließen.';
@@ -3060,7 +3185,7 @@
                 } else HAA_ANMELDEHINWEIS = 'Der Browser hat den Anmeldereiter blockiert. Bitte das Öffnen für diesen Klick erlauben.';
             }
         } catch (_) {
-            HAA_ANMELDEHINWEIS = 'Der Anmeldereiter ist nicht erreichbar. Bitte direkt https://hasa.li/api/login.php öffnen und danach den Anmeldestatus prüfen.';
+            HAA_ANMELDEHINWEIS = 'Der Anmeldereiter ist nicht erreichbar. Bitte direkt ' + HASA_LOGIN_BASE_URL + ' öffnen und danach den Anmeldestatus prüfen.';
         }
         baueBox();
     }
@@ -3322,6 +3447,8 @@
      * Falls Horizon in einem Skin/Zoom minimal abweicht, sind nur diese
      * Werte anzupassen. Keine Pixelwerte mehr tief in der Funktion.
      */
+
+    // ===== [HASA-19] Oberflächen-, Speicher- und Planungsgrundlagen =====
     const HASA_POSITION = {
         SPIEL_LINKS_X: 128,
         SPIEL_BREITE_X: 642,
@@ -3395,13 +3522,6 @@
         geladen: 0,
         text: 'startet erst mit HASA'
     };
-    const TECHTREE_BASIS_URL = 'https://techtree.kommandobasis.eu/objects/details/id/';
-    const TECHTREE_LISTEN = [
-        { type: 'building', url: 'https://techtree.kommandobasis.eu/objects/building' },
-        { type: 'research', url: 'https://techtree.kommandobasis.eu/objects/research' },
-        { type: 'ship', url: 'https://techtree.kommandobasis.eu/objects/ship' },
-        { type: 'defense', url: 'https://techtree.kommandobasis.eu/objects/defense' }
-    ];
     let HAA_STAN_FALLBACK_LAEUFT = null;
     const STAN_START_DATENSTAND = '20260802';
     const STAN_RHYTHMUS_TAGE = 7;
@@ -3509,6 +3629,8 @@
         'Grundausstattung an Forschungen': skill('Forschung', [10, 20, 40, 80, 160], 5)
     };
 
+
+    // ===== [HASA-20] Hilfsfunktionen und Ascension-Daten =====
     function text(el) {
         return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
     }
@@ -3628,6 +3750,8 @@
         return Object.assign({}, STANDARD_SPALTEN);
     }
 
+
+    // ===== [HASA-21] Lokale Datenbank, GM-Speicher und Migration =====
     function gmSpeicherVerfuegbar() {
         return typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
     }
@@ -3966,6 +4090,8 @@
         }
     }
 
+
+    // ===== [HASA-22] Fensterposition, Größenänderung und Grundbox =====
     function istZu() {
         return laden(STORAGE_ZU, '0') === '1';
     }
@@ -4584,6 +4710,8 @@ aktiviereHasaDrag(box);
 return box;
     }
 
+
+    // ===== [HASA-23] Ascension-Analyse und Horizon-Direktnavigation =====
     function baueBauzeitAnalyse(daten) {
         const speed = daten.find(e => e.name === 'Erhöht Gebäudeausbaugeschwindigkeit');
         const preis = daten.find(e => e.name === 'Reduziert Gebäudepreise');
@@ -4685,7 +4813,7 @@ return box;
         let html = '';
         html += '<div style="margin-bottom:8px;">';
         html += '<div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;">';
-        html += '<a href="https://horiversum.org/game/main/main.php?cmd=account&send=changeTab&area=4" ';
+        html += '<a href="' + esc(HASA_GAME_ASCENSION_URL) + '" ';
         html += 'title="Ascension in Horizon öffnen" style="color:#FFD27C;font-size:24px;line-height:1;text-decoration:none;">➜</a>';
         html += '</div>';
 
@@ -4719,10 +4847,10 @@ return box;
     function baueNavigationHtml() {
         const aktuell = ermittleAktuellenBereich();
         const eintraege = [
-            { key: 'building', label: 'Gebäude', icon: '🏢', url: 'https://horiversum.org/game/main/main.php?cmd=building' },
-            { key: 'research', label: 'Forschung', icon: '🔬', url: 'https://horiversum.org/game/main/main.php?cmd=research' },
-            { key: 'shipyard', label: 'Werft', icon: '🚀', url: 'https://horiversum.org/game/main/main.php?cmd=shipyard' },
-            { key: 'fleet', label: 'Flotte', icon: '🎯', url: 'https://horiversum.org/game/main/main.php?cmd=fleet' }
+            { key: 'building', label: 'Gebäude', icon: '🏢', url: HASA_GAME_BUILDING_URL },
+            { key: 'research', label: 'Forschung', icon: '🔬', url: HASA_GAME_RESEARCH_URL },
+            { key: 'shipyard', label: 'Werft', icon: '🚀', url: HASA_GAME_SHIPYARD_URL },
+            { key: 'fleet', label: 'Flotte', icon: '🎯', url: HASA_GAME_FLEET_URL }
         ];
 
         let html = '<nav class="haa-direktlinks" aria-label="Horizon-Direktlinks">';
@@ -4784,6 +4912,8 @@ return box;
 
 
 
+
+    // ===== [HASA-24] TechTree / STAN, Spielstand und Voraussetzungen =====
     // ==========================================================
     // HASA 1.0.2b – Forschungsplanung mit Forschungslistenfix
     // ==========================================================
@@ -5691,6 +5821,8 @@ return box;
         if (debug.length > 1200) debug.shift();
     }
 
+
+    // ===== [HASA-25] Forschungsplanung und Zielwege =====
     function waehleVoraussetzungenBisStufe(objekt, zielStufe, debug, tiefe) {
         const grenze = Math.max(1, Number(zielStufe) || 1);
         const proId = {};
@@ -6050,6 +6182,8 @@ return box;
         return html+'<small>Reihenfolge nach Voraussetzungen; keine Zusage des zeitlich schnellsten Wegs. Ressourcen, Energie und freie Bau-/Forschungsplätze vor dem Start im Spiel prüfen. Nach neu erfasstem Fortschritt wird die Liste angepasst.</small></section>';
     }
     // Ausbauschwellen und Forschungswirkung nach primezahls Angaben und Kurts Spielabgleich.
+
+    // ===== [HASA-26] Flottenkapazität und Flottenstatistik =====
     const HASA_FLOTTENSTUFEN = [
         { id: 'SPACESTATION', name: 'Raumstation', type: 'building', max: 22, schwellen: [[2, 1], [7, 2], [12, 4], [17, 8]] },
         { id: 'SPACEPORT', name: 'Raumhafen', type: 'building', max: 18, schwellen: [[1, 1], [8, 2], [13, 4]] },
@@ -6110,7 +6244,7 @@ return box;
         const opener = window.opener;
         let spielseite, planet, planetname;
         try {
-            if (opener?.location.pathname !== '/game/main/main.php') return;
+            if (opener?.location.pathname !== HASA_CONFIG.SPIEL_PFAD) return;
             spielseite = opener.document;
             planet = hasaFlottenPlanetKennung(spielseite);
             planetname = hasaFlottenPlanetname(spielseite);
@@ -6173,7 +6307,7 @@ return box;
         if (ereignis.origin !== window.location.origin || daten?.typ !== HASA_FLOTTENSTATUS_NACHRICHT
             || !istHasaFuerSitzungAktiv() || !daten.planet || daten.planet !== hasaFlottenPlanetKennung(document)) return;
         try {
-            if (ereignis.source?.opener !== window || !ereignis.source.location.pathname.startsWith('/game/stat/')
+            if (ereignis.source?.opener !== window || !ereignis.source.location.pathname.startsWith(HASA_CONFIG.STATISTIK_PFAD)
                 || !daten.gebaeude || !speichereHasaFlottenIstwert(techTreeGebaeudeSpeicherKey(), daten.anzahl, daten.gebaeude)) return;
         } catch (_) { return; }
         // Nur die Karte neu lesen, damit Auswahl, Scrollposition und Planerliste stehen bleiben.
@@ -6341,6 +6475,8 @@ return box;
         aktualisieren();
     }
 
+
+    // ===== [HASA-27] Planungsanzeige, Hauptbox und UI-Bedienung =====
     function baueTechTreeTestHtml() {
         const previous = HAA_PLAN_LESEKONTEXT;
         HAA_PLAN_LESEKONTEXT = { reads: new Map(), planetErmittelt: false, planetKey: null };
@@ -6600,7 +6736,7 @@ return box;
         const hoehe = Math.round(window.screen.availHeight * 0.65);
         const links = Math.round((window.screen.availLeft || 0) + (window.screen.availWidth - breite) / 2);
         const oben = Math.round((window.screen.availTop || 0) + (window.screen.availHeight - hoehe) / 2);
-        const fenster = window.open('https://techtree.kommandobasis.eu/', 'HASA_TechTree',
+        const fenster = window.open(HASA_TECHTREE_HOME_URL, 'HASA_TechTree',
             'popup=yes,resizable=yes,scrollbars=yes,width=' + breite + ',height=' + hoehe + ',left=' + links + ',top=' + oben);
         if (fenster) { fenster.opener = null; fenster.focus(); }
         else { window.alert('Bitte Pop-ups für Horizon erlauben und anschließend noch einmal auf TechTree klicken.'); }
@@ -6881,6 +7017,8 @@ return box;
     }
 
 
+
+    // ===== [HASA-28] Laufzeitstatus und Bauüberwachung =====
     let HAA_BAUALARM_TIMER = null;
     let HAA_BAUALARM_ANZEIGE_TIMER = null;
     let HAA_FORSCHUNGSALARM_TIMER = null;
@@ -7516,6 +7654,8 @@ return box;
         });
     }
 
+
+    // ===== [HASA-29] Alarmanzeige, akustische Alarme und Auslösung =====
     function formatSekunden(sec) {
         sec = Math.max(0, Math.floor(sec));
         const d = Math.floor(sec / 86400);
@@ -8018,6 +8158,8 @@ return box;
     }
 
 
+
+    // ===== [HASA-30] Spielbereich, Planet, Gebäudestatus und Markierungen =====
     function entferneBauMarkierungen() {
         document.querySelectorAll('.haa-watch-circle').forEach(function (el) {
             el.remove();
@@ -8394,6 +8536,8 @@ return box;
      * hasa 1.0.1b: Forschungsüberwachung läuft vollständig getrennt
      * von der Bauüberwachung. So können beide Aufträge parallel bestehen.
      */
+
+    // ===== [HASA-31] Forschungsüberwachung und Seitenscan =====
     function ladeForschungsUeberwachung() {
         const daten = laden(STORAGE_FORSCHUNGSUEBERWACHUNG, null);
         if (!daten || typeof daten !== 'object' || Array.isArray(daten)) return null;
@@ -8738,6 +8882,8 @@ return box;
         }, true);
     }
 
+
+    // ===== [HASA-32] Adressbuch: passive Auswertung von Spielinformationen =====
 /* HASA address evidence: passive DOM reading only; never follows game action links. */
 const HasaAddress = (() => {
     const clean = x => String(x || '').replace(/\s+/gu,' ').trim();
@@ -8818,9 +8964,10 @@ const HasaAddress = (() => {
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
 
+
+    // ===== [HASA-33] Adressbuch: Übertragung und Warteschlange =====
     // ADDRESS_AUTOMATION_BEGIN
     let HAA_ADDRESS_TIMER=null,HAA_ADDRESS_BUSY=false,HAA_ADDRESS_NEXT=0;
-    const HASA_ADDRESS_API='https://hasa.li/api/address-book.php';
     function hasaAddressStoreKey(owner){return 'hasa_address_evidence_v1_r'+HASA_RUNDE+'_u'+owner;}
     function hasaAddressDocuments(){
         const docs=[],seen=new Set();function add(d){if(!d||seen.has(d))return;seen.add(d);docs.push(d);for(const f of d.querySelectorAll('frame,iframe'))try{add(f.contentDocument);}catch(_){}}
@@ -8834,7 +8981,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         if(HAA_ADDRESS_BUSY||!hasaAddressActive())return;HAA_ADDRESS_BUSY=true;
         try{
             await aktualisiereHasaServerAnmeldung(false);if(!hasaServerSchreibbereit())return;
-            if(!location.pathname.startsWith('/game/stat/'))GM_setValue('hasa_address_active_until',Date.now()+45000);
+            if(!location.pathname.startsWith(HASA_CONFIG.STATISTIK_PFAD))GM_setValue('hasa_address_active_until',Date.now()+45000);
             const owner=String(HAA_SERVER_AUTH.userId),storage=hasaAddressStoreKey(owner),at=new Date().toISOString();
             const old=laden(storage,{pending:[],sent:{}}),state=old&&Array.isArray(old.pending)?old:{pending:[],sent:{}};
             const add=rows=>{for(const r of rows){const identity=prdrHash(JSON.stringify([r.source,r.kind,r.game_id,r.name,r.galaxy,r.system,r.orbit,r.planet,r.event_time||null]));
@@ -8853,13 +9000,12 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
                 if(ack.stored!==batch.length)throw new Error('Adressbuch: unvollständige Speicherbestätigung');
                 for(const x of batch)state.sent[x.identity]=Date.now();state.pending.splice(0,batch.length);
                 state.sent=Object.fromEntries(Object.entries(state.sent).filter(([,t])=>Date.now()-t<7*86400000));speichern(storage,state);}
-            if(!location.pathname.startsWith('/game/stat/')&&Date.now()>=HAA_ADDRESS_NEXT){HAA_ADDRESS_NEXT=Date.now()+3600000;await hasaAddressMagazine(owner);}
+            if(!location.pathname.startsWith(HASA_CONFIG.STATISTIK_PFAD)&&Date.now()>=HAA_ADDRESS_NEXT){HAA_ADDRESS_NEXT=Date.now()+3600000;await hasaAddressMagazine(owner);}
         }catch(error){console.warn('HASA Adressbuch:',error.message);}finally{HAA_ADDRESS_BUSY=false;}
     }
-    const HASA_MAGAZIN_URL = 'https://horiversum.org/homepage/newspaper/';
-    const HASA_MAGAZIN_ARCHIV = 'https://hasa.li/download/galaxymag/';
-    const HASA_MAGAZIN_ARCHIV_KOPIE = 'https://raw.githubusercontent.com/KurtV731/hasa/649802d1780413731b2cdcb30ff61a2796e27663/02%20Website/download/galaxymag/';
 
+
+    // ===== [HASA-34] GalaxyMag: Archiv, Import und Leseansicht =====
     function holeHasaMagazinServerdatei(datei) {
         return new Promise((resolve, reject) => {
             const fehler = () => reject(new Error('Das gemeinsame GalaxyMag-Archiv ist gerade nicht erreichbar.'));
@@ -9465,11 +9611,13 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         neuesteAusgabe();
     }
 
+
+    // ===== [HASA-35] GalaxyMag: Adressbuch-Auswertung =====
     async function hasaAddressMagazine(owner){
         const k='hasa_magazine_cursor_v1_r'+HASA_RUNDE+'_u'+owner,done=laden(k,{}),now=Date.now(),day=new Date().toISOString().slice(0,10);
         if(done.day===day)return;
         const boundary={8:'index_202610071900.xml'}[HASA_RUNDE];if(!boundary)return;
-        const response=await fetch('https://horiversum.org/homepage/newspaper/index.php',{credentials:'omit'});if(!response.ok)throw new Error('Galaxy Mag nicht erreichbar');
+        const response=await fetch(HASA_MAGAZIN_URL + 'index.php',{credentials:'omit'});if(!response.ok)throw new Error('Galaxy Mag nicht erreichbar');
         const doc=new DOMParser().parseFromString(await response.text(),'text/html');
         const names=[...new Set([...doc.querySelectorAll('a[href]')].map(a=>a.getAttribute('href')).filter(n=>/^index_\d{12}\.xml$/.test(n)))].sort();
         if(!names.length)throw new Error('Galaxy Mag: keine Ausgaben gefunden');let budget=3,pending=false;
@@ -9478,7 +9626,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
             // XML has no round ID. Explicit current-round boundary, not filename year alone.
             if(name<boundary){done[name]=true;continue;}
             if(--budget<0){pending=true;break;}
-            const r=await fetch('https://horiversum.org/homepage/newspaper/'+name,{credentials:'omit'});if(!r.ok)throw new Error('Magazinausgabe nicht erreichbar');
+            const r=await fetch(HASA_MAGAZIN_URL+name,{credentials:'omit'});if(!r.ok)throw new Error('Magazinausgabe nicht erreichbar');
             const bytes=await r.arrayBuffer();let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch(_){text=new TextDecoder('iso-8859-15').decode(bytes);}
             const xml=new DOMParser().parseFromString(text,'application/xml');
             const records=HasaAddress.magazine(xml,name,new Date().toISOString());
@@ -9489,12 +9637,14 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         speichern(k,done);
     }
     function hasaAddressActive(){
-        if(location.pathname.startsWith('/game/stat/')){try{return Date.now()-Number(GM_getValue('hasa_address_active_until',0))<0;}catch(_){return false;}}
+        if(location.pathname.startsWith(HASA_CONFIG.STATISTIK_PFAD)){try{return Date.now()-Number(GM_getValue('hasa_address_active_until',0))<0;}catch(_){return false;}}
         return istHasaFuerSitzungAktiv();
     }
     function installiereHasaAdressbuch(){if(HAA_ADDRESS_TIMER)return;hasaAddressTick();HAA_ADDRESS_TIMER=setInterval(hasaAddressTick,15000);}
     // ADDRESS_AUTOMATION_END
 
+
+    // ===== [HASA-36] Sitzungssteuerung und Start des Userscripts =====
     function istAscensionSeite() {
         if(document.querySelector('.AscAccCategory'))return true;
         const content=document.body?.textContent||'';
@@ -9654,7 +9804,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=HasaAddress;
         }
     }
 
-    if(location.pathname.startsWith('/game/stat/')){
+    if(location.pathname.startsWith(HASA_CONFIG.STATISTIK_PFAD)){
         // Passive statistics reader only. Never inserts the full game overlay here.
         setTimeout(installiereHasaAdressbuch,1000);
         installiereHasaFlottenstatistik();
