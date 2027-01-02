@@ -10,10 +10,10 @@ exit /b %RC%
 # HASA-POWERSHELL-BEGIN
 $ErrorActionPreference = 'Stop'
 $root = 'C:\ppd\hasa'
-$target = '17ac5670614e0041bdd1adbd6bc0061cff4f7b0d'
+$target = '701f49c167a9ad757566b744af54b7ef434834a4'
 $branch = 'web-galaxy-compact'
-$expectedOld = @{'galaxy.php'='9cc4f2b27de73b4cb2c1a92b5cb6f791cc2bfeaf925ca469f6e29d10ebd94380';'galaxy-read.php'='2f92c68c80ab334439723b6f84551da32afa75e1c43d40e544a3dc2a4df29450'}
-$expectedNew = @{'galaxy.php'='1a010a410cac43223b0100e22d319a72c22ce83e4c078c115658cbd1cea99d84';'galaxy-read.php'='45aa6b7cea539a95334312c2c85380e5dfea300ef01e5765cacdcfd3036f30a2'}
+$expectedOld = @{'galaxy.php'='1a010a410cac43223b0100e22d319a72c22ce83e4c078c115658cbd1cea99d84';'galaxy-read.php'='45aa6b7cea539a95334312c2c85380e5dfea300ef01e5765cacdcfd3036f30a2'}
+$expectedNew = @{'galaxy.php'='9920831be30c51c8eb257cdda1a24c01bd8e83d55a7864d18644cac9e2630fec';'galaxy-read.php'='ce3810cc5706c977f6adb06340545f5b71eb1b523825ecbe66df4f43370770f6'}
 $names = @('galaxy-read.php','galaxy.php')
 $backup = Join-Path 'C:\ppd' ('HASA-GALAXIE-SICHERUNG-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff'))
 $utf8 = New-Object System.Text.UTF8Encoding($false,$true)
@@ -115,8 +115,7 @@ try {
         $new=Join-Path $targetApi $name
         if(SameText $live $new){Write-Host ($name+': bereits aktuell');continue}
         $liveHash=HashText $live
-        $knownLiveGalaxy='9b758b7aba963473831fc5de843de83851f4411ca08747a73047340723c7e3cd'
-        if($liveHash -ne $expectedOld[$name] -and -not ($name -eq 'galaxy.php' -and $liveHash -eq $knownLiveGalaxy)){throw ($name+': unbekannte Serverfassung. Sicherung bitte Chatty geben. Kein Upload.')}
+        if($liveHash -ne $expectedOld[$name]){throw ($name+': unbekannte Serverfassung. Sicherung bitte Chatty geben. Kein Upload.')}
         Write-Host ($name+': erwartete Serverfassung bestaetigt')
         $changes+=$name
     }
