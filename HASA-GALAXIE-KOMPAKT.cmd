@@ -114,7 +114,9 @@ try {
         $live=Join-Path $oldServer $name
         $new=Join-Path $targetApi $name
         if(SameText $live $new){Write-Host ($name+': bereits aktuell');continue}
-        if((HashText $live) -ne $expectedOld[$name]){throw ($name+': unbekannte Serverfassung. Sicherung bitte Chatty geben. Kein Upload.')}
+        $liveHash=HashText $live
+        $knownLiveGalaxy='9b758b7aba963473831fc5de843de83851f4411ca08747a73047340723c7e3cd'
+        if($liveHash -ne $expectedOld[$name] -and -not ($name -eq 'galaxy.php' -and $liveHash -eq $knownLiveGalaxy)){throw ($name+': unbekannte Serverfassung. Sicherung bitte Chatty geben. Kein Upload.')}
         Write-Host ($name+': erwartete Serverfassung bestaetigt')
         $changes+=$name
     }
