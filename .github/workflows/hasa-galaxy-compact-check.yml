@@ -33,15 +33,17 @@ jobs:
               CREATE TABLE hasa_planets(id INTEGER,system_id INTEGER,orbit_position INTEGER,planet_name TEXT,planet_type TEXT,ruler_name TEXT,alliance_tag TEXT,game_status TEXT,last_observed_at TEXT);
               CREATE TABLE hasa_prospection_reports(id INTEGER,target_planet_id INTEGER,owner_user_id INTEGER,observed_at TEXT,probe_count INTEGER,probe_type_code TEXT,probe_type_name TEXT);
               CREATE TABLE hasa_prospection_measurements(report_id INTEGER,metric_name TEXT,value_percent REAL);');
-            $p->exec("INSERT INTO hasa_users VALUES (1,'Test',0),(2,'Other',0);
+            $p->exec("INSERT INTO hasa_users VALUES (1,'Test',0),(2,'Other',0),(3,'Private',0);
               INSERT INTO hasa_galaxies VALUES (1,1,8),(2,1,7);
-              INSERT INTO hasa_systems VALUES (100,1,2,99,'Hidden','Alpha','normal','2027-01-01'),(101,2,1,99,'Old','Alpha','normal','2027-01-01');
+              INSERT INTO hasa_systems VALUES (100,1,3,99,'Hidden','Alpha','normal','2027-01-01'),(101,2,1,99,'Old','Alpha','normal','2027-01-01');
               INSERT INTO hasa_planets VALUES (100,100,1,'Hidden','CLPL','Other','X','','2027-01-01'),(101,101,1,'Old','CLPL','Test','X','','2027-01-01');");
             $s=$p->prepare('INSERT INTO hasa_systems VALUES (?,1,1,?,?,?, ?,?)');
             $q=$p->prepare('INSERT INTO hasa_planets VALUES (?,?,?,?,?,?,?,?,?)');
             for($i=1;$i<=60;$i++){$s->execute([$i,$i,'System '.$i,'Alpha','normal','2027-01-01']);
               $q->execute([$i,$i,1,sprintf('Planet %02d',$i),'CLPL',$i===1?'Test_One':'Test','A','', '2027-01-01 12:00:00']);}
-            $p->exec("INSERT INTO hasa_prospection_reports VALUES(1,1,1,'2027-01-01 12:00:00',3,'PRDR','Sonde'),(2,1,2,'2027-01-01 12:00:00',4,'PRDR','Sonde');
+            $p->exec("INSERT INTO hasa_systems VALUES (200,1,2,1,'System Shared','Alpha','normal','2027-01-02'),(201,1,3,1,'System Private','Alpha','normal','2027-01-03'),(202,1,2,2,'System Tie','Alpha','normal','2027-01-01');
+              INSERT INTO hasa_planets VALUES (200,200,1,'Planet Neu','CLPL','Test_One','A','','2027-01-02 12:00:00'),(201,201,1,'Private Newest','CLPL','Secret','X','','2027-01-03 12:00:00'),(202,202,1,'Tie Shared','CLPL','Other','A','','2027-01-01 12:00:00');
+              INSERT INTO hasa_prospection_reports VALUES(1,1,1,'2027-01-01 12:00:00',3,'PRDR','Sonde'),(2,201,3,'2027-01-03 12:00:00',4,'PRDR','Sonde'),(3,200,2,'2027-01-02 12:00:00',3,'PRDR','Sonde');
               INSERT INTO hasa_prospection_measurements VALUES (1,'Eisen',72);");
             return $p;
           }
@@ -49,7 +51,7 @@ jobs:
           cat > galaxy-access.php <<'PHP'
           <?php
           function hasaGalaxyAccess($u){return ['g.game_id BETWEEN 1 AND 6',[]];}
-          function hasaSystemAccess($u,$reports=false){return [$reports?'r.owner_user_id=?':'s.owner_user_id=?',[$u['id']]];}
+          function hasaSystemAccess($u,$reports=false){return ['s.owner_user_id IN (?,2)',[$u['id']]];}
           function hasaRequireGalaxyAccess($p,$u,$r,$g){}
           function hasaRememberGalaxy($p,$u,$g){}
           function hasaGalaxyMetadata($u){return 's.observed_galaxy_name AS galaxy_name,s.observed_galaxy_type AS galaxy_type';}
@@ -69,17 +71,21 @@ jobs:
           def get(q):
               return json.load(urllib.request.urlopen('http://127.0.0.1:8765/galaxy-read.php?'+q))
           a=get('view=planets&round=8')
-          assert a['total']==60 and len(a['data'])==50 and a['has_more'] and a['data'][0]['report_count']==1
+          assert a['total']==60 and len(a['data'])==50 and a['has_more'] and a['data'][0]['report_count']==2 and a['data'][0]['name']=='Planet Neu' and a['data'][1]['name']=='Planet 02'
           b=get('view=planets&offset=50&round=8')
           assert len(b['data'])==10 and not b['has_more'] and b['data'][0]['system']==51
           c=get('view=planets&sort=position&dir=desc&round=8')
           assert c['data'][0]['system']==60
           d=get('view=planets&player=Test_One&round=8')
-          assert d['total']==1 and d['data'][0]['name']=='Planet 01'
+          assert d['total']==1 and d['data'][0]['name']=='Planet Neu'
           e=get('view=planets&round=7')
           assert e['total']==1 and e['data'][0]['name']=='Old'
+          assert get('view=planets&name=Planet%2001&round=8')['total']==0
+          report=get('view=planets&reports=1&round=8')
+          assert report['total']==1 and report['data'][0]['report_count']==2
+          assert len({(x['galaxy'],x['system'],x['orbit']) for x in a['data']+b['data']})==60
           f=get('round=8&galaxy=1&system=1')
-          assert len(f['data'])==1 and f['data'][0]['planets'][0]['latest_scan']['measurements'][0]['value_percent']==72
+          assert len(f['data'])==2 and any(x['planets'][0]['latest_scan']['measurements'] and x['planets'][0]['latest_scan']['measurements'][0]['value_percent']==72 for x in f['data'])
           print('API: round, permissions, report scope, filters, sorting, pagination and original system mode PASS')
           PY
           npm install --no-save playwright
@@ -105,8 +111,11 @@ jobs:
             await page.waitForFunction(()=>document.querySelectorAll('.planet-row').length===1);
             await page.locator('.report-count').click();
             await page.locator('.detail-row .report').waitFor();
+            await page.locator('#view-reports').click();
+            await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('mit Sondenberichten'));
+            a.equal(await page.locator('.planet-row').count(),1);
             await page.locator('#view-systems').click();
-            await page.locator('.comparison').waitFor();
+            await page.locator('.comparison').first().waitFor();
             await page.locator('#view-planets').click();
             await page.locator('.planet-row').waitFor();
             await page.setViewportSize({width:390,height:844});
